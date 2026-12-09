@@ -20,9 +20,9 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
-    header { padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    header { padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     header h1 { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--primary); color: #fff; font-weight: 700; }
+    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--success); color: #000; font-weight: 700; }
     main { flex: 1; padding: 16px; max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -61,18 +61,43 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v2.4 STABLE</span></h1>
-    <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="togglePlaybackModal()">🎞️ 플레이백 (<span id="clipCount">0</span>)</button>
+    <h1>📹 HomeCam P2P <span class="badge">v2.8 NO-CARD</span></h1>
+    <div style="display:flex; gap:6px;">
+      <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
+      <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
+    </div>
   </header>
 
   <main>
+    <section id="turnSettingsSection" class="card hidden" style="display:flex; flex-direction:column; gap:10px; border-color:#f97316;">
+      <div class="row" style="justify-content:space-between;">
+        <strong style="font-size:0.92rem;">🔒 개인 Cloudflare TURN 키 (선택 사항)</strong>
+        <button class="btn-secondary" style="padding:3px 8px; font-size:0.75rem;" onclick="toggleSection('turnSettingsSection')">닫기</button>
+      </div>
+      <p style="font-size:0.78rem; color:var(--muted);">기본 무료 릴레이 서버가 내장되어 있어 입력하지 않아도 바로 작동합니다.</p>
+      <div class="row">
+        <div class="col">
+          <label>Cloudflare TURN Key ID</label>
+          <input id="inputCfKeyId" placeholder="Key ID 붙여넣기" />
+        </div>
+        <div class="col">
+          <label>Cloudflare API Token (Secret)</label>
+          <input id="inputCfToken" type="password" placeholder="API Token 붙여넣기" />
+        </div>
+      </div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn-danger" style="padding:7px 12px; font-size:0.8rem;" onclick="clearTurnKeys()">키 삭제</button>
+        <button class="btn-success" style="padding:7px 14px; font-size:0.8rem;" onclick="saveTurnKeys()">저장 및 재연결</button>
+      </div>
+    </section>
+
     <div class="tabs">
       <button id="tabCam" class="tab-btn active" onclick="switchMode('cam')">📷 카메라 모드 (집)</button>
       <button id="tabView" class="tab-btn" onclick="switchMode('view')">📱 뷰어 모드 (외부)</button>
     </div>
 
     <div class="status-bar">
-      <div><span id="statusDot" class="dot warn"></span><span id="statusText">서버 연결 중...</span></div>
+      <div><span id="statusDot" class="dot warn"></span><span id="statusText">초기화 중...</span></div>
       <div style="display:flex; align-items:center; gap:6px;">
         <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">대기</span>
         <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer()">↻ 재접속</button>
@@ -167,20 +192,6 @@
   </main>
 
   <script>
-    const PEER_CONFIG = {
-      debug: 1,
-      pingInterval: 5000,
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' },
-          { urls: 'stun:stun.cloudflare.com:3478' }
-        ],
-        iceCandidatePoolSize: 8
-      }
-    };
-
     let peer = null;
     let currentCall = null;
     let dataConn = null;
@@ -207,22 +218,106 @@
       document.getElementById('statusDot').className = 'dot ' + state;
     }
 
+    function toggleSection(id) {
+      document.getElementById(id).classList.toggle('hidden');
+    }
+
+    function loadTurnInputs() {
+      document.getElementById('inputCfKeyId').value = localStorage.getItem('cf_turn_key_id') || '';
+      document.getElementById('inputCfToken').value = localStorage.getItem('cf_turn_api_token') || '';
+    }
+
+    function saveTurnKeys() {
+      const keyId = document.getElementById('inputCfKeyId').value.trim();
+      const token = document.getElementById('inputCfToken').value.trim();
+      if (!keyId || !token) return alert('Key ID와 API Token을 모두 입력하세요.');
+      localStorage.setItem('cf_turn_key_id', keyId);
+      localStorage.setItem('cf_turn_api_token', token);
+      document.getElementById('turnSettingsSection').classList.add('hidden');
+      initPeer();
+    }
+
+    function clearTurnKeys() {
+      localStorage.removeItem('cf_turn_key_id');
+      localStorage.removeItem('cf_turn_api_token');
+      loadTurnInputs();
+      alert('저장된 개인 TURN 키가 삭제되었습니다.');
+      initPeer();
+    }
+
+    async function fetchIceServers() {
+      // 카드 등록 없이 바로 동작하는 기본 STUN + 다중 무료 TURN 릴레이 서버
+      const builtInServers = [
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun.relay.metered.ca:80' },
+        {
+          urls: 'turn:global.relay.metered.ca:80',
+          username: 'e8dd65b92f62d3e365b807c9',
+          credential: 'uWdWNmkhvyqTEAcO'
+        },
+        {
+          urls: 'turn:global.relay.metered.ca:80?transport=tcp',
+          username: 'e8dd65b92f62d3e365b807c9',
+          credential: 'uWdWNmkhvyqTEAcO'
+        },
+        {
+          urls: 'turn:global.relay.metered.ca:443',
+          username: 'e8dd65b92f62d3e365b807c9',
+          credential: 'uWdWNmkhvyqTEAcO'
+        },
+        {
+          urls: 'turns:global.relay.metered.ca:443?transport=tcp',
+          username: 'e8dd65b92f62d3e365b807c9',
+          credential: 'uWdWNmkhvyqTEAcO'
+        }
+      ];
+
+      const keyId = localStorage.getItem('cf_turn_key_id');
+      const token = localStorage.getItem('cf_turn_api_token');
+
+      if (!keyId || !token) {
+        document.getElementById('netInfo').textContent = '무료 릴레이 활성';
+        return builtInServers;
+      }
+
+      try {
+        const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/generate-ice-servers`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ ttl: 86400 })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (data && data.iceServers) {
+          document.getElementById('netInfo').textContent = 'CF 전용 TURN 활성';
+          return [...data.iceServers, ...builtInServers];
+        }
+      } catch (e) {
+        console.warn('CF TURN 발급 실패, 기본 무료 릴레이 사용:', e);
+      }
+      document.getElementById('netInfo').textContent = '무료 릴레이 활성';
+      return builtInServers;
+    }
+
     function monitorIceState(pc) {
       if (!pc) return;
       pc.oniceconnectionstatechange = () => {
         const s = pc.iceConnectionState;
         document.getElementById('netInfo').textContent = 'P2P: ' + s;
         if (s === 'connected' || s === 'completed') {
-          setStatus('실시간 P2P 영상 연결 완료!', 'ok');
-        } else if (s === 'failed') {
-          setStatus('방화벽/망 차단으로 P2P 실패 (같은 Wi-Fi 또는 핫스팟 확인)', 'err');
-        } else if (s === 'disconnected') {
-          setStatus('일시적 네트워크 지연 (P2P disconnected)', 'warn');
+          setStatus('실시간 영상 연결 완료!', 'ok');
+        } else if (s === 'failed' || s === 'disconnected') {
+          setStatus('연결 끊김 (' + s + ') - 방화벽/망 확인', 'err');
         }
       };
     }
 
-    function initPeer() {
+    async function initPeer() {
       if (typeof Peer === 'undefined') {
         setStatus('라이브러리 로딩 중...', 'err');
         setTimeout(initPeer, 1000);
@@ -234,6 +329,7 @@
       }
       clearTimeout(initTimer);
 
+      const iceServers = await fetchIceServers();
       const id = 'cam-' + Math.random().toString(36).substring(2, 7);
       setStatus('시그널링 서버 접속 중...', 'warn');
       document.getElementById('myCamId').value = '발급 중...';
@@ -245,20 +341,22 @@
         }
       }, 8000);
 
-      peer = new Peer(id, PEER_CONFIG);
+      peer = new Peer(id, {
+        debug: 1,
+        pingInterval: 5000,
+        config: { iceServers, iceCandidatePoolSize: 10 }
+      });
 
       peer.on('open', (assignedId) => {
         clearTimeout(initTimer);
         document.getElementById('myCamId').value = assignedId;
         setStatus('준비 완료 (ID: ' + assignedId + ')', 'ok');
-        document.getElementById('netInfo').textContent = '서버 온라인';
 
         if (paramCamId && !document.getElementById('viewSection').classList.contains('hidden')) {
           connectToCamera();
         }
       });
 
-      // 카메라 측 단일 응답 처리
       peer.on('call', (call) => {
         setStatus('뷰어 연결 요청 수신됨...', 'warn');
         if (currentCall) {
@@ -635,14 +733,11 @@
       };
     }
 
-    function togglePlaybackModal() {
-      document.getElementById('playbackSection').classList.toggle('hidden');
-    }
-
     if (paramCamId) {
       switchMode('view');
       document.getElementById('targetCamId').value = paramCamId;
     }
+    loadTurnInputs();
     initPeer();
   </script>
 </body>
