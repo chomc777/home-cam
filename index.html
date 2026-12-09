@@ -6,9 +6,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>HomeCam P2P Pro</title>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <!-- 가벼운 PeerJS만 우선 로드 (무거운 AI 스크립트는 버튼 클릭 시 동적 로드) -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
       --bg: #0f1115;
@@ -45,7 +44,7 @@
     .video-wrap { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
     video { width: 100%; height: 100%; object-fit: contain; }
     canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; }
+    .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
     .dot.warn { background: #f59e0b; }
@@ -63,7 +62,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">PRO</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v2.2</span></h1>
     <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="togglePlaybackModal()">🎞️ 플레이백 (<span id="clipCount">0</span>)</button>
   </header>
 
@@ -74,8 +73,11 @@
     </div>
 
     <div class="status-bar">
-      <div><span id="statusDot" class="dot"></span><span id="statusText">초기화 중...</span></div>
-      <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">P2P 대기</span>
+      <div><span id="statusDot" class="dot warn"></span><span id="statusText">서버 연결 중...</span></div>
+      <div style="display:flex; align-items:center; gap:6px;">
+        <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">대기</span>
+        <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer()">↻ 재접속</button>
+      </div>
     </div>
 
     <!-- 카메라 모드 -->
@@ -103,7 +105,7 @@
       <div class="row">
         <div class="col">
           <label>내 카메라 ID (뷰어에 입력)</label>
-          <input id="myCamId" readonly value="생성 중..." />
+          <input id="myCamId" readonly value="발급 중..." />
         </div>
         <div style="display:flex; gap:6px; align-self:flex-end;">
           <button class="btn-secondary" onclick="copyShareLink()">🔗 뷰어 링크 복사</button>
@@ -127,7 +129,7 @@
       <div class="row">
         <div class="col">
           <label>접속할 카메라 ID</label>
-          <input id="targetCamId" placeholder="카메라 ID 입력 또는 링크 접속" />
+          <input id="targetCamId" placeholder="예: cam-abc123" />
         </div>
         <div style="align-self:flex-end;">
           <button class="btn-primary" onclick="connectToCamera()">🔌 연결하기</button>
@@ -142,7 +144,7 @@
       <div class="controls-grid">
         <button id="btnPtt" class="btn-secondary" onmousedown="startTalk()" onmouseup="stopTalk()" ontouchstart="startTalk()" ontouchend="stopTalk()">🎙️ 눌러서 말하기</button>
         <button id="btnRec" class="btn-secondary" onclick="toggleRecord()">⏺️ 수동 녹화</button>
-        <button class="btn-secondary" onclick="takeSnapshot()">📸 스냅샷</button>
+        <button id="btnSnapshot" class="btn-secondary" onclick="takeSnapshot()">📸 스냅샷</button>
         <button id="btnAi" class="btn-secondary" onclick="toggleAI()">🤖 AI 감지 OFF</button>
         <button id="btnNight" class="btn-secondary" onclick="toggleNightVision()">🌃 야간보정 OFF</button>
         <button class="btn-secondary" onclick="sendCommand('switch_cam')">🔄 전/후면 전환</button>
@@ -162,18 +164,17 @@
   </main>
 
   <script>
-    // 다중 STUN 서버 설정 (모바일 LTE/5G <-> PC NAT 통과율 극대화)
     const PEER_CONFIG = {
       debug: 1,
+      pingInterval: 5000,
       config: {
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' },
           { urls: 'stun:stun.cloudflare.com:3478' },
           { urls: 'stun:global.stun.twilio.com:3478' }
         ],
-        iceCandidatePoolSize: 10
+        iceCandidatePoolSize: 8
       }
     };
 
@@ -184,8 +185,8 @@
     let videoDevices = [];
     let currentDeviceIndex = 0;
     let wakeLock = null;
+    let initTimer = null;
 
-    // 상태 플래그
     let aiEnabled = false;
     let nightEnabled = false;
     let cocoModel = null;
@@ -200,27 +201,48 @@
 
     function setStatus(text, state = 'warn') {
       document.getElementById('statusText').textContent = text;
-      const dot = document.getElementById('statusDot');
-      dot.className = 'dot ' + state;
+      document.getElementById('statusDot').className = 'dot ' + state;
     }
 
-    function initPeer(customId = null) {
-      if (peer) peer.destroy();
-      const id = customId || ('cam-' + Math.random().toString(36).substring(2, 8));
+    function initPeer() {
+      if (typeof Peer === 'undefined') {
+        setStatus('네트워크 지연: 라이브러리 재로딩 중...', 'err');
+        setTimeout(initPeer, 1000);
+        return;
+      }
+
+      if (peer) {
+        try { peer.destroy(); } catch (e) {}
+      }
+      clearTimeout(initTimer);
+
+      const id = 'cam-' + Math.random().toString(36).substring(2, 7);
+      setStatus('시그널링 서버 접속 중...', 'warn');
+      document.getElementById('myCamId').value = '발급 중...';
+
+      // 7초 안에 서버 응답이 없으면 자동 재시도
+      initTimer = setTimeout(() => {
+        if (!peer || !peer.open) {
+          setStatus('응답 지연 - 자동 재연결 시도 중...', 'warn');
+          initPeer();
+        }
+      }, 7000);
+
       peer = new Peer(id, PEER_CONFIG);
 
       peer.on('open', (assignedId) => {
+        clearTimeout(initTimer);
         document.getElementById('myCamId').value = assignedId;
-        setStatus('서버 준비 완료 (ID: ' + assignedId + ')', 'ok');
-        if (paramCamId && document.getElementById('viewSection').classList.contains('hidden') === false) {
+        setStatus('준비 완료 (ID: ' + assignedId + ')', 'ok');
+        document.getElementById('netInfo').textContent = '온라인';
+
+        if (paramCamId && !document.getElementById('viewSection').classList.contains('hidden')) {
           connectToCamera();
         }
       });
 
-      // 카메라 측: 뷰어로부터 미디어 연결(화상/음성) 수신
       peer.on('call', (call) => {
         setStatus('뷰어 연결 요청 수신 중...', 'warn');
-        // 송출 중인 localStream이 있으면 응답, 없으면 먼저 카메라 가동 후 응답
         const answerCall = (stream) => {
           call.answer(stream);
           currentCall = call;
@@ -229,9 +251,9 @@
             audioEl.srcObject = viewerAudioStream;
             audioEl.play().catch(() => {});
           });
-          call.on('close', () => setStatus('뷰어 연결 종료됨 (대기 중)', 'warn'));
+          call.on('close', () => setStatus('뷰어 연결 종료 (대기 중)', 'warn'));
           setStatus('뷰어 실시간 연결됨!', 'ok');
-          document.getElementById('netInfo').textContent = 'P2P 스트리밍 활성';
+          document.getElementById('netInfo').textContent = '송출 연결됨';
         };
 
         if (localStream) {
@@ -241,7 +263,6 @@
         }
       });
 
-      // 카메라 측: 원격 제어 데이터 채널 수신
       peer.on('connection', (conn) => {
         dataConn = conn;
         conn.on('data', (data) => {
@@ -254,12 +275,13 @@
       });
 
       peer.on('disconnected', () => {
-        setStatus('시그널링 서버 재연결 중...', 'warn');
+        setStatus('서버 연결 끊김 - 복구 중...', 'warn');
         peer.reconnect();
       });
 
       peer.on('error', (err) => {
-        setStatus('연결 오류: ' + err.type, 'err');
+        clearTimeout(initTimer);
+        setStatus('오류 (' + err.type + ') - 재접속 눌러주세요', 'err');
       });
     }
 
@@ -271,7 +293,6 @@
       document.getElementById('viewSection').classList.toggle('hidden', isCam);
     }
 
-    // 카메라 목록 확보 + 트랙 교체 방식(권한 재요청 방지)
     async function startCamera(useDeviceId = null) {
       try {
         const [w, h] = document.getElementById('resSelect').value.split('x').map(Number);
@@ -281,115 +302,92 @@
           ? { deviceId: { exact: useDeviceId }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } }
           : { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } };
 
-        const newStream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: true
-        });
+        const newStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
 
-        // 최초 1회 권한 획득 직후 기기의 모든 카메라 장치 목록을 캐싱
         if (videoDevices.length === 0) {
           const allDevices = await navigator.mediaDevices.enumerateDevices();
           videoDevices = allDevices.filter(d => d.kind === 'videoinput');
-          const activeTrack = newStream.getVideoTracks()[0];
-          const activeId = activeTrack.getSettings().deviceId;
+          const activeId = newStream.getVideoTracks()[0].getSettings().deviceId;
           const foundIdx = videoDevices.findIndex(d => d.deviceId === activeId);
           if (foundIdx >= 0) currentDeviceIndex = foundIdx;
         }
 
-        // 기존 스트림 정리 및 WebRTC 송출 트랙 무중단 교체(replaceTrack)
-        if (localStream) {
-          localStream.getTracks().forEach(t => t.stop());
-        }
+        if (localStream) localStream.getTracks().forEach(t => t.stop());
         localStream = newStream;
         document.getElementById('localVideo').srcObject = localStream;
 
         if (currentCall && currentCall.peerConnection) {
           const newVideoTrack = localStream.getVideoTracks()[0];
           const sender = currentCall.peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
-          if (sender && newVideoTrack) {
-            await sender.replaceTrack(newVideoTrack);
-          }
+          if (sender && newVideoTrack) await sender.replaceTrack(newVideoTrack);
         }
 
-        // iOS 오디오 컨텍스트 잠금 해제 및 화면 꺼짐 방지
-        const audioEl = document.getElementById('remoteAudio');
-        audioEl.play().catch(() => {});
+        document.getElementById('remoteAudio').play().catch(() => {});
         if ('wakeLock' in navigator && !wakeLock) {
           navigator.wakeLock.request('screen').then(wl => wakeLock = wl).catch(() => {});
         }
 
         document.getElementById('btnStartCam').textContent = '● 송출 중';
         document.getElementById('btnStartCam').className = 'btn-success';
-        setStatus('카메라 송출 중 (뷰어 대기)', 'ok');
+        setStatus('카메라 송출 중 (ID: ' + (peer?.id || '') + ')', 'ok');
       } catch (e) {
-        setStatus('카메라 접근 실패: ' + e.message, 'err');
+        setStatus('카메라 권한/실행 실패: ' + e.message, 'err');
       }
     }
 
     async function switchCameraDevice() {
       if (videoDevices.length <= 1) {
-        // 장치 목록이 1개뿐인 경우 재조회 시도
         const all = await navigator.mediaDevices.enumerateDevices();
         videoDevices = all.filter(d => d.kind === 'videoinput');
       }
       if (videoDevices.length > 1) {
         currentDeviceIndex = (currentDeviceIndex + 1) % videoDevices.length;
-        const nextDevice = videoDevices[currentDeviceIndex];
-        await startCamera(nextDevice.deviceId);
-        setStatus(`카메라 전환됨 (${currentDeviceIndex + 1}/${videoDevices.length})`, 'ok');
+        await startCamera(videoDevices[currentDeviceIndex].deviceId);
+        setStatus(`카메라 전환 완료 (${currentDeviceIndex + 1}/${videoDevices.length})`, 'ok');
       } else {
-        setStatus('전환할 보조 카메라를 찾을 수 없습니다.', 'warn');
+        setStatus('전환할 다른 카메라가 없습니다.', 'warn');
       }
     }
 
     function restartCameraStream() {
       if (!localStream) return;
-      const devId = videoDevices[currentDeviceIndex]?.deviceId || null;
-      startCamera(devId);
+      startCamera(videoDevices[currentDeviceIndex]?.deviceId || null);
     }
 
     function copyShareLink() {
       const id = document.getElementById('myCamId').value;
+      if (!id || id.includes('중')) return alert('아직 ID 발급 중입니다. 잠시 후 눌러주세요.');
       const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
-      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크가 복사되었습니다!\n' + url));
+      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!\n' + url));
     }
 
     function toggleOled(show) {
       document.getElementById('oledOverlay').classList.toggle('hidden', !show);
     }
 
-    // ================= 뷰어 모드 로직 =================
     async function connectToCamera() {
       const targetId = document.getElementById('targetCamId').value.trim();
       if (!targetId) return alert('접속할 카메라 ID를 입력하세요.');
-      if (!peer || !peer.id) return alert('서버 초기화 중입니다. 1초 뒤 다시 눌러주세요.');
+      if (!peer || !peer.open) return alert('서버 연결 중입니다. 상태바가 초록불이 된 뒤 눌러주세요.');
 
-      setStatus('카메라(' + targetId + ')에 P2P 연결 시도 중...', 'warn');
+      setStatus('카메라(' + targetId + ') 연결 시도 중...', 'warn');
 
-      // 제어 채널 연결
       dataConn = peer.connect(targetId, { reliable: true });
       dataConn.on('open', () => {
-        document.getElementById('netInfo').textContent = '제어 채널 연결됨';
+        document.getElementById('netInfo').textContent = '제어 연결됨';
       });
 
-      // PC/뷰어에 마이크가 없어도 수신 전용 빈 오디오 트랙을 생성해 PeerJS call이 실패하지 않도록 보장
       let outgoingStream;
       try {
         outgoingStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        // 기본은 음소거 상태로 두고 말하기 버튼 누를 때만 활성
         outgoingStream.getAudioTracks().forEach(t => t.enabled = false);
       } catch (e) {
-        // 마이크 없는 데스크톱 PC 환경을 위한 무음 오디오 스트림 폴백
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        const dst = ctx.createMediaStreamDestination();
-        outgoingStream = dst.stream;
+        outgoingStream = ctx.createMediaStreamDestination().stream;
       }
 
       const call = peer.call(targetId, outgoingStream);
-      if (!call) {
-        setStatus('호출 생성 실패 - ID를 확인하세요.', 'err');
-        return;
-      }
+      if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
 
       call.on('stream', (remoteStream) => {
@@ -397,20 +395,17 @@
         videoEl.srcObject = remoteStream;
         videoEl.play().catch(() => {});
         setStatus('실시간 고화질 영상 수신 중!', 'ok');
-        document.getElementById('netInfo').textContent = 'P2P 연결 완료';
+        document.getElementById('netInfo').textContent = 'P2P 활성';
         startRenderLoop();
       });
 
-      call.on('close', () => setStatus('카메라와의 연결이 종료되었습니다.', 'err'));
+      call.on('close', () => setStatus('연결이 종료되었습니다.', 'err'));
       call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
     }
 
     function sendCommand(cmd) {
-      if (dataConn && dataConn.open) {
-        dataConn.send({ cmd });
-      } else {
-        alert('카메라와 먼저 연결하세요.');
-      }
+      if (dataConn && dataConn.open) dataConn.send({ cmd });
+      else alert('카메라와 먼저 연결하세요.');
     }
 
     function startTalk() {
@@ -427,16 +422,43 @@
       document.getElementById('btnPtt').textContent = '🎙️ 눌러서 말하기';
     }
 
-    // ================= AI 감지 + 야간 저조도 보정 루프 =================
+    // AI 스크립트 동적 로딩 (초기 접속 속도 저하 원천 차단)
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+
     async function toggleAI() {
       aiEnabled = !aiEnabled;
       const btn = document.getElementById('btnAi');
       btn.classList.toggle('btn-active', aiEnabled);
-      btn.textContent = aiEnabled ? '🤖 AI 로딩 중...' : '🤖 AI 감지 OFF';
-      if (aiEnabled && !cocoModel) {
-        cocoModel = await cocoSsd.load();
+
+      if (aiEnabled) {
+        btn.textContent = '🤖 AI 모델 받는 중...';
+        try {
+          if (typeof tf === 'undefined') {
+            await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js');
+          }
+          if (typeof cocoSsd === 'undefined') {
+            await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+          }
+          if (!cocoModel) {
+            cocoModel = await cocoSsd.load();
+          }
+          btn.textContent = '🤖 AI 감지 ON';
+        } catch (e) {
+          aiEnabled = false;
+          btn.classList.remove('btn-active');
+          btn.textContent = '🤖 AI 로드 실패';
+        }
+      } else {
+        btn.textContent = '🤖 AI 감지 OFF';
       }
-      if (aiEnabled) btn.textContent = '🤖 AI 감지 ON';
     }
 
     function toggleNightVision() {
@@ -485,7 +507,6 @@
       requestAnimationFrame(frame);
     }
 
-    // ================= 녹화 및 IndexedDB 플레이백 =================
     function toggleRecord() {
       if (isRecording) {
         mediaRecorder.stop();
@@ -518,10 +539,7 @@
       const mimeType = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
       mediaRecorder = new MediaRecorder(stream, { mimeType });
       mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
-      mediaRecorder.onstop = () => {
-        const blob = new Blob(recordedChunks, { type: mimeType });
-        saveClipToDB(blob, label);
-      };
+      mediaRecorder.onstop = () => saveClipToDB(new Blob(recordedChunks, { type: mimeType }), label);
       mediaRecorder.start();
       isRecording = true;
     }
@@ -539,7 +557,6 @@
       a.click();
     }
 
-    // IndexedDB 관리
     let db;
     const req = indexedDB.open('HomeCamClipsDB', 1);
     req.onupgradeneeded = e => e.target.result.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
@@ -556,4 +573,47 @@
       const tx = db.transaction('clips', 'readonly');
       tx.objectStore('clips').getAll().onsuccess = e => {
         const items = e.target.result.reverse();
-        document.getElementById('clipCount').textContent
+        document.getElementById('clipCount').textContent = items.length;
+        const listEl = document.getElementById('clipList');
+        listEl.innerHTML = items.length ? '' : '<p style="color:var(--muted); font-size:0.85rem;">저장된 녹화 영상이 없습니다.</p>';
+        items.forEach(item => {
+          const div = document.createElement('div');
+          div.className = 'clip-item';
+          div.innerHTML = `<span><b>${item.label}</b><br><small style="color:var(--muted)">${item.time}</small></span>`;
+          const playBtn = document.createElement('button');
+          playBtn.className = 'btn-primary';
+          playBtn.style.padding = '5px 10px';
+          playBtn.textContent = '재생';
+          playBtn.onclick = () => {
+            const p = document.getElementById('playbackPlayer');
+            p.src = URL.createObjectURL(item.blob);
+            p.classList.remove('hidden');
+            p.play();
+          };
+          div.appendChild(playBtn);
+          listEl.appendChild(div);
+        });
+      };
+    }
+
+    function clearClips() {
+      const tx = db.transaction('clips', 'readwrite');
+      tx.objectStore('clips').clear();
+      tx.oncomplete = () => {
+        document.getElementById('playbackPlayer').classList.add('hidden');
+        renderClipList();
+      };
+    }
+
+    function togglePlaybackModal() {
+      document.getElementById('playbackSection').classList.toggle('hidden');
+    }
+
+    if (paramCamId) {
+      switchMode('view');
+      document.getElementById('targetCamId').value = paramCamId;
+    }
+    initPeer();
+  </script>
+</body>
+</html>
