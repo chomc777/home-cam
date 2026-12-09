@@ -22,7 +22,7 @@
     body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
     header { padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
     header h1 { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--success); color: #000; font-weight: 700; }
+    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--primary); color: #fff; font-weight: 700; }
     main { flex: 1; padding: 16px; max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -61,7 +61,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v2.3 TURN</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v2.4 STABLE</span></h1>
     <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="togglePlaybackModal()">🎞️ 플레이백 (<span id="clipCount">0</span>)</button>
   </header>
 
@@ -74,7 +74,7 @@
     <div class="status-bar">
       <div><span id="statusDot" class="dot warn"></span><span id="statusText">서버 연결 중...</span></div>
       <div style="display:flex; align-items:center; gap:6px;">
-        <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">ICE 대기</span>
+        <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">대기</span>
         <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer()">↻ 재접속</button>
       </div>
     </div>
@@ -128,7 +128,7 @@
       <div class="row">
         <div class="col">
           <label>접속할 카메라 ID</label>
-          <input id="targetCamId" placeholder="예: cam-abc123" />
+          <input id="targetCamId" placeholder="예: cam-abc12" />
         </div>
         <div style="align-self:flex-end;">
           <button class="btn-primary" onclick="connectToCamera()">🔌 연결하기</button>
@@ -140,7 +140,7 @@
         <canvas id="overlayCanvas"></canvas>
       </div>
       <div style="font-size:0.75rem; color:var(--muted); text-align:right;">
-        * 브라우저 자동재생 정책으로 초기 음소거 상태입니다. 소리 듣기:
+        * 초기 음소거 상태입니다. 소리 듣기:
         <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteVideo()">🔊 소리 켜기</button>
       </div>
 
@@ -167,7 +167,6 @@
   </main>
 
   <script>
-    // STUN + 무료 공용 TURN 릴레이 서버 포함 (통신사 LTE/5G <-> 공유기/방화벽 NAT 강제 통과)
     const PEER_CONFIG = {
       debug: 1,
       pingInterval: 5000,
@@ -175,29 +174,10 @@
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun.relay.metered.ca:80' },
-          {
-            urls: 'turn:global.relay.metered.ca:80',
-            username: 'e8dd65b92f62d3e365b807c9',
-            credential: 'uWdWNmkhvyqTEAcO'
-          },
-          {
-            urls: 'turn:global.relay.metered.ca:80?transport=tcp',
-            username: 'e8dd65b92f62d3e365b807c9',
-            credential: 'uWdWNmkhvyqTEAcO'
-          },
-          {
-            urls: 'turn:global.relay.metered.ca:443',
-            username: 'e8dd65b92f62d3e365b807c9',
-            credential: 'uWdWNmkhvyqTEAcO'
-          },
-          {
-            urls: 'turns:global.relay.metered.ca:443?transport=tcp',
-            username: 'e8dd65b92f62d3e365b807c9',
-            credential: 'uWdWNmkhvyqTEAcO'
-          }
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:stun.cloudflare.com:3478' }
         ],
-        iceCandidatePoolSize: 10
+        iceCandidatePoolSize: 8
       }
     };
 
@@ -231,11 +211,13 @@
       if (!pc) return;
       pc.oniceconnectionstatechange = () => {
         const s = pc.iceConnectionState;
-        document.getElementById('netInfo').textContent = 'ICE: ' + s;
+        document.getElementById('netInfo').textContent = 'P2P: ' + s;
         if (s === 'connected' || s === 'completed') {
-          setStatus('실시간 P2P/릴레이 연결 성공!', 'ok');
-        } else if (s === 'failed' || s === 'disconnected') {
-          setStatus('네트워크 경로 끊김 (' + s + ')', 'err');
+          setStatus('실시간 P2P 영상 연결 완료!', 'ok');
+        } else if (s === 'failed') {
+          setStatus('방화벽/망 차단으로 P2P 실패 (같은 Wi-Fi 또는 핫스팟 확인)', 'err');
+        } else if (s === 'disconnected') {
+          setStatus('일시적 네트워크 지연 (P2P disconnected)', 'warn');
         }
       };
     }
@@ -261,7 +243,7 @@
           setStatus('응답 지연 - 자동 재연결 중...', 'warn');
           initPeer();
         }
-      }, 7000);
+      }, 8000);
 
       peer = new Peer(id, PEER_CONFIG);
 
@@ -269,26 +251,19 @@
         clearTimeout(initTimer);
         document.getElementById('myCamId').value = assignedId;
         setStatus('준비 완료 (ID: ' + assignedId + ')', 'ok');
-        document.getElementById('netInfo').textContent = '온라인';
+        document.getElementById('netInfo').textContent = '서버 온라인';
 
         if (paramCamId && !document.getElementById('viewSection').classList.contains('hidden')) {
           connectToCamera();
         }
       });
 
-      // 1) 카메라 측: 뷰어가 직접 call 걸어올 때 응답
+      // 카메라 측 단일 응답 처리
       peer.on('call', (call) => {
-        // 뷰어 측인데 카메라가 역호출(stream push)한 경우 처리
-        if (document.getElementById('camSection').classList.contains('hidden')) {
-          call.answer();
-          currentCall = call;
-          monitorIceState(call.peerConnection);
-          call.on('stream', (remoteStream) => attachRemoteVideo(remoteStream));
-          return;
+        setStatus('뷰어 연결 요청 수신됨...', 'warn');
+        if (currentCall) {
+          try { currentCall.close(); } catch (e) {}
         }
-
-        // 카메라 측 응답
-        setStatus('뷰어 연결 수신 중...', 'warn');
         const answerCall = (stream) => {
           call.answer(stream);
           currentCall = call;
@@ -305,32 +280,22 @@
         else startCamera().then(() => answerCall(localStream));
       });
 
-      // 2) 제어 및 역호출 요청 수신
       peer.on('connection', (conn) => {
         dataConn = conn;
-        conn.on('data', async (data) => {
+        conn.on('data', (data) => {
           if (data.cmd === 'switch_cam') switchCameraDevice();
           if (data.cmd === 'toggle_torch') {
             torchOn = !torchOn;
             document.getElementById('torchOverlay').style.opacity = torchOn ? '0.85' : '0';
           }
-          // 뷰어가 스트림 역송출을 요청한 경우 카메라 측에서도 뷰어 ID로 직접 call 발신
-          if (data.cmd === 'request_stream' && data.viewerId) {
-            if (!localStream) await startCamera();
-            if (localStream) {
-              const pushCall = peer.call(data.viewerId, localStream);
-              if (pushCall) {
-                currentCall = pushCall;
-                monitorIceState(pushCall.peerConnection);
-              }
-            }
-          }
         });
       });
 
       peer.on('disconnected', () => {
-        setStatus('서버 연결 복구 중...', 'warn');
-        peer.reconnect();
+        setStatus('시그널링 서버 재연결 중...', 'warn');
+        setTimeout(() => {
+          if (peer && !peer.destroyed) peer.reconnect();
+        }, 1500);
       });
 
       peer.on('error', (err) => {
@@ -421,13 +386,12 @@
 
     function attachRemoteVideo(remoteStream) {
       const videoEl = document.getElementById('remoteVideo');
-      if (videoEl.srcObject === remoteStream) return;
       videoEl.srcObject = remoteStream;
-      videoEl.muted = true; // 데스크톱 Chrome 자동재생 차단 우회 필수
+      videoEl.muted = true;
       videoEl.play().then(() => {
         setStatus('실시간 고화질 영상 수신 중!', 'ok');
         startRenderLoop();
-      }).catch(err => {
+      }).catch(() => {
         setStatus('영상 재생 대기 - 화면을 클릭하세요', 'warn');
       });
     }
@@ -443,16 +407,20 @@
       if (!targetId) return alert('접속할 카메라 ID를 입력하세요.');
       if (!peer || !peer.open) return alert('서버 연결 중입니다. 상태바가 초록불이 된 뒤 눌러주세요.');
 
+      if (currentCall) {
+        try { currentCall.close(); } catch (e) {}
+      }
+      if (dataConn) {
+        try { dataConn.close(); } catch (e) {}
+      }
+
       setStatus('카메라(' + targetId + ') 연결 시도 중...', 'warn');
 
-      // 1) 제어 채널 오픈 및 카메라 역송출 동시 요청
       dataConn = peer.connect(targetId, { reliable: true });
       dataConn.on('open', () => {
-        document.getElementById('netInfo').textContent = '제어 연결됨';
-        dataConn.send({ cmd: 'request_stream', viewerId: peer.id });
+        document.getElementById('netInfo').textContent = '제어 채널 연결됨';
       });
 
-      // 2) 뷰어 측 정방향 call 동시 시도
       let outgoingStream;
       try {
         outgoingStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -463,13 +431,13 @@
       }
 
       const call = peer.call(targetId, outgoingStream);
-      if (call) {
-        currentCall = call;
-        monitorIceState(call.peerConnection);
-        call.on('stream', (remoteStream) => attachRemoteVideo(remoteStream));
-        call.on('close', () => setStatus('연결이 종료되었습니다.', 'err'));
-        call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
-      }
+      if (!call) return setStatus('연결 호출 실패', 'err');
+      currentCall = call;
+      monitorIceState(call.peerConnection);
+
+      call.on('stream', (remoteStream) => attachRemoteVideo(remoteStream));
+      call.on('close', () => setStatus('연결이 종료되었습니다.', 'err'));
+      call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
     }
 
     function sendCommand(cmd) {
