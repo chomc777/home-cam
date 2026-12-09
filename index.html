@@ -42,9 +42,10 @@
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-secondary { background: #262b36; color: var(--text); border: 1px solid var(--border); }
     .btn-active { background: #f59e0b !important; color: #000 !important; }
-    .video-wrap { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
-    video { width: 100%; height: 100%; object-fit: contain; }
+    .video-wrap { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    video { width: 100%; height: 100%; object-fit: contain; background: #000; }
     canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.65); padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; color: #10b981; pointer-events: none; }
     .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
@@ -63,7 +64,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v2.9 CF-READY</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.0 VIDEO-FIX</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -145,6 +146,7 @@
 
       <div class="video-wrap">
         <video id="localVideo" autoplay playsinline muted></video>
+        <div id="camHud" class="video-hud">카메라 대기 중</div>
       </div>
 
       <div class="controls-grid">
@@ -167,12 +169,13 @@
         </div>
       </div>
 
-      <div class="video-wrap">
+      <div class="video-wrap" onclick="forcePlayRemoteVideo()">
         <video id="remoteVideo" autoplay playsinline muted></video>
         <canvas id="overlayCanvas"></canvas>
+        <div id="viewHud" class="video-hud">영상 수신 대기 중</div>
       </div>
-      <div style="font-size:0.75rem; color:var(--muted); text-align:right;">
-        * 초기 음소거 상태입니다. 소리 듣기:
+      <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
+        <span>* 화면이 멈춰있으면 영상을 한 번 탭하세요</span>
         <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteVideo()">🔊 소리 켜기</button>
       </div>
 
@@ -208,13 +211,14 @@
     let wakeLock = null;
     let initTimer = null;
     let renderLoopStarted = false;
+    let statsTimer = null;
 
     let aiEnabled = false;
     let nightEnabled = false;
     let cocoModel = null;
     let mediaRecorder = null;
     let recordedChunks = [];
-    let recMode = null; // 'manual' | 'auto' | null
+    let recMode = null;
     let autoRecTimeout = null;
     let autoRecCooldown = false;
     let torchOn = false;
@@ -324,14 +328,33 @@
       return builtInServers;
     }
 
+    function preferH264Codec(pc) {
+      try {
+        if (!pc || !pc.getTransceivers || !RTCRtpSender.getCapabilities) return;
+        const caps = RTCRtpSender.getCapabilities('video');
+        if (!caps || !caps.codecs) return;
+        const h264 = caps.codecs.filter(c => c.mimeType.toLowerCase() === 'video/h264');
+        const others = caps.codecs.filter(c => c.mimeType.toLowerCase() !== 'video/h264');
+        if (h264.length === 0) return;
+        pc.getTransceivers().forEach(t => {
+          if (t.sender && t.sender.track && t.sender.track.kind === 'video' && t.setCodecPreferences) {
+            t.setCodecPreferences([...h264, ...others]);
+          }
+        });
+      } catch (e) {
+        console.warn('Codec preference skipped:', e);
+      }
+    }
+
     function monitorIceState(pc) {
       if (!pc) return;
+      preferH264Codec(pc);
       pc.oniceconnectionstatechange = () => {
         const s = pc.iceConnectionState;
         const prefix = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY: ' : 'P2P: ';
         document.getElementById('netInfo').textContent = prefix + s;
         if (s === 'connected' || s === 'completed') {
-          setStatus('실시간 영상 연결 완료!', 'ok');
+          setStatus('실시간 연결 완료!', 'ok');
         } else if (s === 'failed' || s === 'disconnected') {
           setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
         }
@@ -398,25 +421,32 @@
         }
       });
 
-      peer.on('call', (call) => {
+      peer.on('call', async (call) => {
         setStatus('뷰어 연결 요청 수신됨...', 'warn');
         if (currentCall) {
           try { currentCall.close(); } catch (e) {}
         }
-        const answerCall = (stream) => {
-          call.answer(stream);
-          currentCall = call;
-          monitorIceState(call.peerConnection);
-          call.on('stream', (viewerAudioStream) => {
-            const audioEl = document.getElementById('remoteAudio');
-            audioEl.srcObject = viewerAudioStream;
-            audioEl.play().catch(() => {});
-          });
-          setStatus('뷰어 실시간 연결됨!', 'ok');
-        };
 
-        if (localStream) answerCall(localStream);
-        else startCamera().then(() => answerCall(localStream));
+        const hasActiveVideo = localStream && localStream.getVideoTracks().some(t => t.readyState === 'live');
+        if (!hasActiveVideo) {
+          await startCamera();
+        }
+
+        if (!localStream || !localStream.getVideoTracks().length) {
+          setStatus('카메라 영상 트랙이 없어 응답 불가', 'err');
+          return;
+        }
+
+        call.answer(localStream);
+        currentCall = call;
+        monitorIceState(call.peerConnection);
+
+        call.on('stream', (viewerAudioStream) => {
+          const audioEl = document.getElementById('remoteAudio');
+          audioEl.srcObject = viewerAudioStream;
+          audioEl.play().catch(() => {});
+        });
+        setStatus('뷰어 실시간 영상 송출 중!', 'ok');
       });
 
       peer.on('connection', (conn) => {
@@ -481,12 +511,17 @@
 
         if (localStream) localStream.getTracks().forEach(t => t.stop());
         localStream = newStream;
-        document.getElementById('localVideo').srcObject = localStream;
+        const localVideo = document.getElementById('localVideo');
+        localVideo.srcObject = localStream;
+        await localVideo.play().catch(() => {});
+
+        const vTrack = localStream.getVideoTracks()[0];
+        const s = vTrack ? vTrack.getSettings() : {};
+        document.getElementById('camHud').textContent = `송출: ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps`;
 
         if (currentCall && currentCall.peerConnection) {
-          const newVideoTrack = localStream.getVideoTracks()[0];
-          const sender = currentCall.peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
-          if (sender && newVideoTrack) await sender.replaceTrack(newVideoTrack);
+          const sender = currentCall.peerConnection.getSenders().find(sd => sd.track && sd.track.kind === 'video');
+          if (sender && vTrack) await sender.replaceTrack(vTrack);
         }
 
         document.getElementById('remoteAudio').play().catch(() => {});
@@ -529,10 +564,46 @@
       document.getElementById('oledOverlay').classList.toggle('hidden', !show);
     }
 
+    function forcePlayRemoteVideo() {
+      const videoEl = document.getElementById('remoteVideo');
+      if (videoEl.srcObject) {
+        videoEl.play().catch(() => {});
+      }
+    }
+
+    function startRemoteStatsMonitor(videoEl, remoteStream) {
+      clearInterval(statsTimer);
+      statsTimer = setInterval(() => {
+        const vTracks = remoteStream.getVideoTracks();
+        const hud = document.getElementById('viewHud');
+        if (vTracks.length === 0) {
+          hud.textContent = '⚠️ 수신된 비디오 트랙 없음 (카메라 송출 확인)';
+          hud.style.color = '#ef4444';
+          return;
+        }
+        const t = vTracks[0];
+        if (videoEl.videoWidth > 0) {
+          hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} (${t.readyState})`;
+          hud.style.color = '#10b981';
+        } else {
+          hud.textContent = `트랙 수신됨(${t.readyState}) - 디코딩 대기 중...`;
+          hud.style.color = '#f59e0b';
+          videoEl.play().catch(() => {});
+        }
+      }, 1000);
+    }
+
     function attachRemoteVideo(remoteStream) {
       const videoEl = document.getElementById('remoteVideo');
       videoEl.srcObject = remoteStream;
       videoEl.muted = true;
+      startRemoteStatsMonitor(videoEl, remoteStream);
+
+      remoteStream.onaddtrack = () => {
+        videoEl.srcObject = remoteStream;
+        videoEl.play().catch(() => {});
+      };
+
       videoEl.play().then(() => {
         setStatus('실시간 고화질 영상 수신 중!', 'ok');
         if (!renderLoopStarted) {
@@ -577,6 +648,7 @@
       }
 
       setStatus('카메라(' + targetId + ') 연결 시도 중...', 'warn');
+      document.getElementById('viewHud').textContent = '시그널링 및 스트림 요청 중...';
 
       dataConn = peer.connect(targetId, { reliable: true });
       dataConn.on('open', () => {
