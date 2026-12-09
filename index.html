@@ -6,7 +6,6 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>HomeCam P2P Pro</title>
-  <!-- 가벼운 PeerJS만 우선 로드 (무거운 AI 스크립트는 버튼 클릭 시 동적 로드) -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
@@ -23,7 +22,7 @@
     body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
     header { padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
     header h1 { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--primary); color: #fff; }
+    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--success); color: #000; font-weight: 700; }
     main { flex: 1; padding: 16px; max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -62,7 +61,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v2.2</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v2.3 TURN</span></h1>
     <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="togglePlaybackModal()">🎞️ 플레이백 (<span id="clipCount">0</span>)</button>
   </header>
 
@@ -75,7 +74,7 @@
     <div class="status-bar">
       <div><span id="statusDot" class="dot warn"></span><span id="statusText">서버 연결 중...</span></div>
       <div style="display:flex; align-items:center; gap:6px;">
-        <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">대기</span>
+        <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">ICE 대기</span>
         <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer()">↻ 재접속</button>
       </div>
     </div>
@@ -137,8 +136,12 @@
       </div>
 
       <div class="video-wrap">
-        <video id="remoteVideo" autoplay playsinline></video>
+        <video id="remoteVideo" autoplay playsinline muted></video>
         <canvas id="overlayCanvas"></canvas>
+      </div>
+      <div style="font-size:0.75rem; color:var(--muted); text-align:right;">
+        * 브라우저 자동재생 정책으로 초기 음소거 상태입니다. 소리 듣기:
+        <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteVideo()">🔊 소리 켜기</button>
       </div>
 
       <div class="controls-grid">
@@ -164,6 +167,7 @@
   </main>
 
   <script>
+    // STUN + 무료 공용 TURN 릴레이 서버 포함 (통신사 LTE/5G <-> 공유기/방화벽 NAT 강제 통과)
     const PEER_CONFIG = {
       debug: 1,
       pingInterval: 5000,
@@ -171,10 +175,29 @@
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun.cloudflare.com:3478' },
-          { urls: 'stun:global.stun.twilio.com:3478' }
+          { urls: 'stun:stun.relay.metered.ca:80' },
+          {
+            urls: 'turn:global.relay.metered.ca:80',
+            username: 'e8dd65b92f62d3e365b807c9',
+            credential: 'uWdWNmkhvyqTEAcO'
+          },
+          {
+            urls: 'turn:global.relay.metered.ca:80?transport=tcp',
+            username: 'e8dd65b92f62d3e365b807c9',
+            credential: 'uWdWNmkhvyqTEAcO'
+          },
+          {
+            urls: 'turn:global.relay.metered.ca:443',
+            username: 'e8dd65b92f62d3e365b807c9',
+            credential: 'uWdWNmkhvyqTEAcO'
+          },
+          {
+            urls: 'turns:global.relay.metered.ca:443?transport=tcp',
+            username: 'e8dd65b92f62d3e365b807c9',
+            credential: 'uWdWNmkhvyqTEAcO'
+          }
         ],
-        iceCandidatePoolSize: 8
+        iceCandidatePoolSize: 10
       }
     };
 
@@ -204,9 +227,22 @@
       document.getElementById('statusDot').className = 'dot ' + state;
     }
 
+    function monitorIceState(pc) {
+      if (!pc) return;
+      pc.oniceconnectionstatechange = () => {
+        const s = pc.iceConnectionState;
+        document.getElementById('netInfo').textContent = 'ICE: ' + s;
+        if (s === 'connected' || s === 'completed') {
+          setStatus('실시간 P2P/릴레이 연결 성공!', 'ok');
+        } else if (s === 'failed' || s === 'disconnected') {
+          setStatus('네트워크 경로 끊김 (' + s + ')', 'err');
+        }
+      };
+    }
+
     function initPeer() {
       if (typeof Peer === 'undefined') {
-        setStatus('네트워크 지연: 라이브러리 재로딩 중...', 'err');
+        setStatus('라이브러리 로딩 중...', 'err');
         setTimeout(initPeer, 1000);
         return;
       }
@@ -220,10 +256,9 @@
       setStatus('시그널링 서버 접속 중...', 'warn');
       document.getElementById('myCamId').value = '발급 중...';
 
-      // 7초 안에 서버 응답이 없으면 자동 재시도
       initTimer = setTimeout(() => {
         if (!peer || !peer.open) {
-          setStatus('응답 지연 - 자동 재연결 시도 중...', 'warn');
+          setStatus('응답 지연 - 자동 재연결 중...', 'warn');
           initPeer();
         }
       }, 7000);
@@ -241,47 +276,66 @@
         }
       });
 
+      // 1) 카메라 측: 뷰어가 직접 call 걸어올 때 응답
       peer.on('call', (call) => {
-        setStatus('뷰어 연결 요청 수신 중...', 'warn');
+        // 뷰어 측인데 카메라가 역호출(stream push)한 경우 처리
+        if (document.getElementById('camSection').classList.contains('hidden')) {
+          call.answer();
+          currentCall = call;
+          monitorIceState(call.peerConnection);
+          call.on('stream', (remoteStream) => attachRemoteVideo(remoteStream));
+          return;
+        }
+
+        // 카메라 측 응답
+        setStatus('뷰어 연결 수신 중...', 'warn');
         const answerCall = (stream) => {
           call.answer(stream);
           currentCall = call;
+          monitorIceState(call.peerConnection);
           call.on('stream', (viewerAudioStream) => {
             const audioEl = document.getElementById('remoteAudio');
             audioEl.srcObject = viewerAudioStream;
             audioEl.play().catch(() => {});
           });
-          call.on('close', () => setStatus('뷰어 연결 종료 (대기 중)', 'warn'));
           setStatus('뷰어 실시간 연결됨!', 'ok');
-          document.getElementById('netInfo').textContent = '송출 연결됨';
         };
 
-        if (localStream) {
-          answerCall(localStream);
-        } else {
-          startCamera().then(() => answerCall(localStream));
-        }
+        if (localStream) answerCall(localStream);
+        else startCamera().then(() => answerCall(localStream));
       });
 
+      // 2) 제어 및 역호출 요청 수신
       peer.on('connection', (conn) => {
         dataConn = conn;
-        conn.on('data', (data) => {
+        conn.on('data', async (data) => {
           if (data.cmd === 'switch_cam') switchCameraDevice();
           if (data.cmd === 'toggle_torch') {
             torchOn = !torchOn;
             document.getElementById('torchOverlay').style.opacity = torchOn ? '0.85' : '0';
           }
+          // 뷰어가 스트림 역송출을 요청한 경우 카메라 측에서도 뷰어 ID로 직접 call 발신
+          if (data.cmd === 'request_stream' && data.viewerId) {
+            if (!localStream) await startCamera();
+            if (localStream) {
+              const pushCall = peer.call(data.viewerId, localStream);
+              if (pushCall) {
+                currentCall = pushCall;
+                monitorIceState(pushCall.peerConnection);
+              }
+            }
+          }
         });
       });
 
       peer.on('disconnected', () => {
-        setStatus('서버 연결 끊김 - 복구 중...', 'warn');
+        setStatus('서버 연결 복구 중...', 'warn');
         peer.reconnect();
       });
 
       peer.on('error', (err) => {
         clearTimeout(initTimer);
-        setStatus('오류 (' + err.type + ') - 재접속 눌러주세요', 'err');
+        setStatus('오류 (' + err.type + ') - ID 확인 후 재접속', 'err');
       });
     }
 
@@ -356,13 +410,32 @@
 
     function copyShareLink() {
       const id = document.getElementById('myCamId').value;
-      if (!id || id.includes('중')) return alert('아직 ID 발급 중입니다. 잠시 후 눌러주세요.');
+      if (!id || id.includes('중')) return alert('아직 ID 발급 중입니다.');
       const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
       navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!\n' + url));
     }
 
     function toggleOled(show) {
       document.getElementById('oledOverlay').classList.toggle('hidden', !show);
+    }
+
+    function attachRemoteVideo(remoteStream) {
+      const videoEl = document.getElementById('remoteVideo');
+      if (videoEl.srcObject === remoteStream) return;
+      videoEl.srcObject = remoteStream;
+      videoEl.muted = true; // 데스크톱 Chrome 자동재생 차단 우회 필수
+      videoEl.play().then(() => {
+        setStatus('실시간 고화질 영상 수신 중!', 'ok');
+        startRenderLoop();
+      }).catch(err => {
+        setStatus('영상 재생 대기 - 화면을 클릭하세요', 'warn');
+      });
+    }
+
+    function unmuteRemoteVideo() {
+      const videoEl = document.getElementById('remoteVideo');
+      videoEl.muted = false;
+      videoEl.play().catch(() => {});
     }
 
     async function connectToCamera() {
@@ -372,11 +445,14 @@
 
       setStatus('카메라(' + targetId + ') 연결 시도 중...', 'warn');
 
+      // 1) 제어 채널 오픈 및 카메라 역송출 동시 요청
       dataConn = peer.connect(targetId, { reliable: true });
       dataConn.on('open', () => {
         document.getElementById('netInfo').textContent = '제어 연결됨';
+        dataConn.send({ cmd: 'request_stream', viewerId: peer.id });
       });
 
+      // 2) 뷰어 측 정방향 call 동시 시도
       let outgoingStream;
       try {
         outgoingStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -387,20 +463,13 @@
       }
 
       const call = peer.call(targetId, outgoingStream);
-      if (!call) return setStatus('연결 호출 실패', 'err');
-      currentCall = call;
-
-      call.on('stream', (remoteStream) => {
-        const videoEl = document.getElementById('remoteVideo');
-        videoEl.srcObject = remoteStream;
-        videoEl.play().catch(() => {});
-        setStatus('실시간 고화질 영상 수신 중!', 'ok');
-        document.getElementById('netInfo').textContent = 'P2P 활성';
-        startRenderLoop();
-      });
-
-      call.on('close', () => setStatus('연결이 종료되었습니다.', 'err'));
-      call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
+      if (call) {
+        currentCall = call;
+        monitorIceState(call.peerConnection);
+        call.on('stream', (remoteStream) => attachRemoteVideo(remoteStream));
+        call.on('close', () => setStatus('연결이 종료되었습니다.', 'err'));
+        call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
+      }
     }
 
     function sendCommand(cmd) {
@@ -422,7 +491,6 @@
       document.getElementById('btnPtt').textContent = '🎙️ 눌러서 말하기';
     }
 
-    // AI 스크립트 동적 로딩 (초기 접속 속도 저하 원천 차단)
     function loadScript(src) {
       return new Promise((resolve, reject) => {
         const s = document.createElement('script');
@@ -441,15 +509,9 @@
       if (aiEnabled) {
         btn.textContent = '🤖 AI 모델 받는 중...';
         try {
-          if (typeof tf === 'undefined') {
-            await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js');
-          }
-          if (typeof cocoSsd === 'undefined') {
-            await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
-          }
-          if (!cocoModel) {
-            cocoModel = await cocoSsd.load();
-          }
+          if (typeof tf === 'undefined') await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js');
+          if (typeof cocoSsd === 'undefined') await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+          if (!cocoModel) cocoModel = await cocoSsd.load();
           btn.textContent = '🤖 AI 감지 ON';
         } catch (e) {
           aiEnabled = false;
