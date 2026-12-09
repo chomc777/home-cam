@@ -1,1405 +1,559 @@
 <!DOCTYPE html>
-<html lang="ko" class="dark">
+<html lang="ko">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>홈캠 P2P Pro - 무광고 고화질 AI 홈 CCTV</title>
-  
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <!-- PeerJS 1.5.5 CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
-  <!-- TensorFlow.js & COCO-SSD (AI 객체 감지) -->
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+  <title>HomeCam P2P Pro</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
-  <!-- Inter Font -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
-          },
-          colors: {
-            oled: '#000000',
-            surface: '#111317',
-            surfaceHighlight: '#1c1f26',
-          }
-        }
-      }
-    };
-  </script>
-
   <style>
-    body {
-      background-color: #000000;
-      color: #f3f4f6;
-      -webkit-tap-highlight-color: transparent;
-      overscroll-behavior-y: none;
+    :root {
+      --bg: #0f1115;
+      --card: #1a1d24;
+      --border: #2a2f3a;
+      --primary: #3b82f6;
+      --danger: #ef4444;
+      --success: #10b981;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
     }
-    #localVideo, #remoteVideo, #aiOverlayCanvas {
-      transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), filter 0.35s ease;
-    }
-    .mirror-video {
-      transform: scaleX(-1);
-    }
-    /* 나이트 비전 저조도 증폭 필터 */
-    .night-vision-active {
-      filter: brightness(2.15) contrast(1.45) saturate(0.75);
-    }
-    /* 무전기 말하기 버튼 펄스 애니메이션 */
-    @keyframes pttPulse {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.75); }
-      50% { box-shadow: 0 0 0 14px rgba(16, 185, 129, 0); }
-    }
-    .ptt-active {
-      animation: pttPulse 1.3s infinite;
-    }
-    ::-webkit-scrollbar {
-      width: 4px;
-      height: 4px;
-    }
-    ::-webkit-scrollbar-thumb {
-      background: #374151;
-      border-radius: 4px;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    header h1 { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--primary); color: #fff; }
+    main { flex: 1; padding: 16px; max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .tab-btn { padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: #14171d; color: var(--muted); font-weight: 600; cursor: pointer; font-size: 0.95rem; }
+    .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .hidden { display: none !important; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .col { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 130px; }
+    label { font-size: 0.8rem; color: var(--muted); }
+    select, input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: #12151b; color: var(--text); font-size: 0.9rem; }
+    button { padding: 10px 14px; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; font-size: 0.88rem; transition: opacity 0.15s; }
+    button:active { opacity: 0.8; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-secondary { background: #262b36; color: var(--text); border: 1px solid var(--border); }
+    .btn-active { background: #f59e0b !important; color: #000 !important; }
+    .video-wrap { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
+    video { width: 100%; height: 100%; object-fit: contain; }
+    canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
+    .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+    .dot.warn { background: #f59e0b; }
+    .dot.err { background: var(--danger); }
+    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; margin-top: 10px; }
+    #oledOverlay { position: fixed; inset: 0; background: #000; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #333; user-select: none; }
+    #torchOverlay { position: fixed; inset: 0; background: #fff; z-index: 9998; pointer-events: none; opacity: 0; transition: opacity 0.2s; }
+    .clip-item { display: flex; justify-content: space-between; align-items: center; padding: 8px; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
   </style>
 </head>
-<body class="min-h-screen flex flex-col justify-between bg-oled text-gray-100 select-none">
-
-  <!-- iOS Safari 플래시 미지원 대체: 화면 최대 백색 보조광 오버레이 -->
-  <div id="screenTorchOverlay" onclick="toggleScreenTorch(false)" class="fixed inset-0 z-[60] bg-white hidden flex-col items-center justify-center p-6 text-center cursor-pointer">
-    <p class="text-black/80 text-base font-bold">보조 조명 (Screen Torch) 작동 중</p>
-    <p class="text-black/50 text-xs mt-1.5">화면을 터치하거나 뷰어에서 끄면 종료됩니다</p>
+<body>
+  <div id="torchOverlay"></div>
+  <div id="oledOverlay" class="hidden" onclick="toggleOled(false)">
+    <p style="font-size:0.9rem;">절전 모드 작동 중 (화면을 탭하면 복귀)</p>
   </div>
 
-  <!-- OLED 절전 블랙 스크린 오버레이 (카메라 송출 중 화면 번인/발열 방지) -->
-  <div id="oledSaverOverlay" onclick="handleSaverTap()" class="fixed inset-0 z-50 bg-black hidden flex-col items-center justify-center p-6 text-center cursor-pointer">
-    <div class="w-3 h-3 rounded-full bg-emerald-500 animate-pulse mb-4"></div>
-    <p class="text-gray-400 text-sm font-semibold tracking-wide">OLED 절전 송출 모드 작동 중</p>
-    <p id="saverStatusText" class="text-gray-600 text-xs mt-1.5">연결된 뷰어: 0명 · 대기 중</p>
-    <p id="saverTapHint" class="text-gray-700 text-xs mt-10 border border-gray-800 rounded-full px-4 py-2">화면을 두 번 연속 탭하면 제어 화면으로 돌아갑니다</p>
-  </div>
-
-  <!-- 플레이백 (녹화 클립 재생) 모달 -->
-  <div id="playbackModal" class="fixed inset-0 z-50 bg-black/90 backdrop-blur-md hidden flex-col items-center justify-center p-4">
-    <div class="w-full max-w-2xl bg-surface border border-gray-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
-      <div class="px-4 py-3.5 border-b border-gray-800 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
-          <h3 class="text-sm font-bold text-white">녹화 플레이백 보관함 (IndexedDB)</h3>
-        </div>
-        <button onclick="closePlaybackModal()" class="px-3 py-1.5 rounded-lg bg-surfaceHighlight hover:bg-gray-700 text-gray-300 text-xs font-semibold">
-          닫기 ✕
-        </button>
-      </div>
-
-      <!-- 비디오 플레이어 영역 -->
-      <div class="relative w-full aspect-video bg-black flex items-center justify-center">
-        <video id="playbackVideoPlayer" controls playsinline class="w-full h-full object-contain hidden"></video>
-        <div id="playbackEmptyPlayer" class="text-center p-6">
-          <p class="text-gray-400 text-xs">아래 목록에서 재생할 녹화 클립을 선택하세요.</p>
-        </div>
-      </div>
-
-      <!-- 클립 리스트 -->
-      <div class="p-4 overflow-y-auto flex-1 space-y-2" id="playbackListContainer">
-        <p class="text-center text-gray-500 text-xs py-6">저장된 녹화 영상이 없습니다.</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- 상단 네비게이션 바 -->
-  <header class="w-full border-b border-gray-900 bg-surface/90 backdrop-blur-md sticky top-0 z-30">
-    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-bold text-sm">
-          ●
-        </div>
-        <div>
-          <h1 class="text-sm font-bold tracking-tight text-white flex items-center gap-1.5">
-            홈캠 P2P <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">PRO</span>
-          </h1>
-          <p class="text-[11px] text-gray-400">무광고 · FPS 발열제어 · AI 감지</p>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <button onclick="openPlaybackModal()" class="px-2.5 py-1.5 rounded-lg bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 flex items-center gap-1.5 transition">
-          <span>🎞️ 플레이백</span>
-          <span id="clipCountBadge" class="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px]">0</span>
-        </button>
-        <button id="resetModeBtn" onclick="resetToHome()" class="hidden px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-300 transition">
-          모드 변경
-        </button>
-      </div>
-    </div>
+  <header>
+    <h1>📹 HomeCam P2P <span class="badge">PRO</span></h1>
+    <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="togglePlaybackModal()">🎞️ 플레이백 (<span id="clipCount">0</span>)</button>
   </header>
 
-  <!-- 메인 컨테이너 -->
-  <main class="flex-1 w-full max-w-3xl mx-auto px-4 py-5 flex flex-col justify-center">
-
-    <!-- 알림 토스트 메시지 -->
-    <div id="toastBanner" class="hidden mb-4 px-4 py-2.5 rounded-xl bg-surfaceHighlight border border-gray-700 text-xs text-gray-200 flex items-center justify-between shadow-lg">
-      <span id="toastText">알림 메시지</span>
-      <button onclick="hideToast()" class="text-gray-400 hover:text-white ml-3">✕</button>
+  <main>
+    <div class="tabs">
+      <button id="tabCam" class="tab-btn active" onclick="switchMode('cam')">📷 카메라 모드 (집)</button>
+      <button id="tabView" class="tab-btn" onclick="switchMode('view')">📱 뷰어 모드 (외부)</button>
     </div>
 
-    <!-- [1] 초기 모드 선택 화면 -->
-    <section id="modeSelectSection" class="space-y-4">
-      <div class="bg-surface border border-gray-800/80 rounded-2xl p-5 shadow-xl">
-        <h2 class="text-base font-bold text-white mb-1">사용할 기기 모드를 선택하세요</h2>
-        <p class="text-xs text-gray-400 leading-relaxed mb-5">
-          집에 두는 공기계(아이폰 등)는 <strong class="text-emerald-400">카메라 모드</strong>로, 밖에서 확인하는 스마트폰은 <strong class="text-sky-400">뷰어 모드</strong>로 실행하세요.
-        </p>
+    <div class="status-bar">
+      <div><span id="statusDot" class="dot"></span><span id="statusText">초기화 중...</span></div>
+      <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">P2P 대기</span>
+    </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <!-- 카메라 모드 카드 -->
-          <button onclick="selectMode('camera')" class="group text-left p-5 rounded-2xl bg-surfaceHighlight hover:bg-gray-800/90 border border-gray-800 hover:border-emerald-500/50 transition flex flex-col justify-between">
-            <div>
-              <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center text-lg mb-3 group-hover:scale-105 transition">
-                📷
-              </div>
-              <h3 class="text-sm font-bold text-white mb-1">카메라 모드 (집에 두는 폰)</h3>
-              <p class="text-xs text-gray-400 leading-relaxed">
-                해상도·프레임(FPS) 발열 제한 설정, OLED 절전 화면 끄기, AI 움직임 자동 녹화를 지원합니다.
-              </p>
-            </div>
-            <span class="mt-4 inline-flex items-center text-xs font-semibold text-emerald-400">
-              송출기 시작하기 →
-            </span>
-          </button>
-
-          <!-- 뷰어 모드 카드 -->
-          <button onclick="selectMode('viewer')" class="group text-left p-5 rounded-2xl bg-surfaceHighlight hover:bg-gray-800/90 border border-gray-800 hover:border-sky-500/50 transition flex flex-col justify-between">
-            <div>
-              <div class="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center text-lg mb-3 group-hover:scale-105 transition">
-                📱
-              </div>
-              <h3 class="text-sm font-bold text-white mb-1">뷰어 모드 (밖에서 보는 폰)</h3>
-              <p class="text-xs text-gray-400 leading-relaxed">
-                실시간 HD/FHD 모니터링, 무전기 말하기(PTT), AI 프레임 감지, 야간 자동 보정을 제어합니다.
-              </p>
-            </div>
-            <span class="mt-4 inline-flex items-center text-xs font-semibold text-sky-400">
-              모니터링 접속하기 →
-            </span>
-          </button>
+    <!-- 카메라 모드 -->
+    <section id="camSection" class="card" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="row">
+        <div class="col">
+          <label>해상도</label>
+          <select id="resSelect" onchange="restartCameraStream()">
+            <option value="1280x720" selected>720p HD (권장)</option>
+            <option value="1920x1080">1080p FHD (고화질)</option>
+            <option value="854x480">480p (초절전)</option>
+          </select>
+        </div>
+        <div class="col">
+          <label>프레임 제한 (발열 억제)</label>
+          <select id="fpsSelect" onchange="restartCameraStream()">
+            <option value="10">10 fps (초절전)</option>
+            <option value="15" selected>15 fps (CCTV 추천)</option>
+            <option value="24">24 fps (표준)</option>
+            <option value="30">30 fps (부드러움)</option>
+          </select>
         </div>
       </div>
 
-      <!-- iOS Safari 최적화 안내 -->
-      <div class="bg-surface/60 border border-gray-800/60 rounded-2xl p-4 text-xs text-gray-400 space-y-1.5">
-        <p class="font-semibold text-gray-300">💡 아이폰 Safari 장시간 사용 팁</p>
-        <p>• 하단 공유 버튼 → <strong class="text-gray-200">'홈 화면에 추가'</strong>로 실행하면 주소창 없는 전용 앱처럼 작동합니다.</p>
-        <p>• 발열과 배터리를 아끼려면 카메라 설정에서 <strong class="text-emerald-400">720p HD + 15fps (발열억제 추천)</strong>을 선택하세요.</p>
+      <div class="row">
+        <div class="col">
+          <label>내 카메라 ID (뷰어에 입력)</label>
+          <input id="myCamId" readonly value="생성 중..." />
+        </div>
+        <div style="display:flex; gap:6px; align-self:flex-end;">
+          <button class="btn-secondary" onclick="copyShareLink()">🔗 뷰어 링크 복사</button>
+        </div>
+      </div>
+
+      <div class="video-wrap">
+        <video id="localVideo" autoplay playsinline muted></video>
+      </div>
+
+      <div class="controls-grid">
+        <button id="btnStartCam" class="btn-primary" onclick="startCamera()">▶ 송출 시작</button>
+        <button class="btn-secondary" onclick="switchCameraDevice()">🔄 전/후면 전환</button>
+        <button class="btn-secondary" onclick="toggleOled(true)">🌙 절전 화면 끄기</button>
+      </div>
+      <audio id="remoteAudio" autoplay playsinline></audio>
+    </section>
+
+    <!-- 뷰어 모드 -->
+    <section id="viewSection" class="card hidden" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="row">
+        <div class="col">
+          <label>접속할 카메라 ID</label>
+          <input id="targetCamId" placeholder="카메라 ID 입력 또는 링크 접속" />
+        </div>
+        <div style="align-self:flex-end;">
+          <button class="btn-primary" onclick="connectToCamera()">🔌 연결하기</button>
+        </div>
+      </div>
+
+      <div class="video-wrap">
+        <video id="remoteVideo" autoplay playsinline></video>
+        <canvas id="overlayCanvas"></canvas>
+      </div>
+
+      <div class="controls-grid">
+        <button id="btnPtt" class="btn-secondary" onmousedown="startTalk()" onmouseup="stopTalk()" ontouchstart="startTalk()" ontouchend="stopTalk()">🎙️ 눌러서 말하기</button>
+        <button id="btnRec" class="btn-secondary" onclick="toggleRecord()">⏺️ 수동 녹화</button>
+        <button class="btn-secondary" onclick="takeSnapshot()">📸 스냅샷</button>
+        <button id="btnAi" class="btn-secondary" onclick="toggleAI()">🤖 AI 감지 OFF</button>
+        <button id="btnNight" class="btn-secondary" onclick="toggleNightVision()">🌃 야간보정 OFF</button>
+        <button class="btn-secondary" onclick="sendCommand('switch_cam')">🔄 전/후면 전환</button>
+        <button class="btn-secondary" onclick="sendCommand('toggle_torch')">🔦 보조조명</button>
       </div>
     </section>
 
-    <!-- [2] 카메라 모드 (송출기) 화면 -->
-    <section id="cameraSection" class="hidden space-y-4">
-      <!-- 카메라 ID 및 공유 링크 카드 -->
-      <div class="bg-surface border border-gray-800 rounded-2xl p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span id="camStatusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
-            <span id="camStatusText" class="text-xs font-semibold text-gray-300">서버 연결 준비 중...</span>
-          </div>
-          <span id="viewerCountBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-surfaceHighlight text-gray-300 border border-gray-700">
-            접속 뷰어: 0명
-          </span>
-        </div>
-
-        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <div class="flex-1 bg-black/60 border border-gray-800 rounded-xl px-3 py-2 flex items-center justify-between">
-            <span class="text-[11px] text-gray-400">카메라 ID</span>
-            <code id="myPeerIdDisplay" class="text-xs font-mono font-bold text-emerald-400 select-all">생성 중...</code>
-          </div>
-          <button onclick="copyViewerLink()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-xs font-bold text-white transition shadow-md">
-            🔗 뷰어 접속 링크 복사
-          </button>
-        </div>
+    <!-- 플레이백 보관함 -->
+    <section id="playbackSection" class="card hidden">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+        <strong>🎞️ 녹화된 이벤트 / 플레이백</strong>
+        <button class="btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="clearClips()">전체 삭제</button>
       </div>
-
-      <!-- 복구된 화질 & 프레임(FPS) 제한 설정 카드 -->
-      <div class="bg-surface border border-gray-800 rounded-2xl p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-xs font-bold text-gray-200">⚙️ 화질 및 프레임(FPS) 발열 제한 설정</h3>
-          <span class="text-[11px] text-emerald-400 font-medium">실시간 하드웨어 적용</span>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <!-- 해상도 선택 -->
-          <div>
-            <label for="resolutionSelect" class="block text-[11px] text-gray-400 mb-1">해상도 (Resolution)</label>
-            <select id="resolutionSelect" onchange="restartCameraIfActive()" class="w-full bg-surfaceHighlight border border-gray-700 rounded-xl px-3 py-2.5 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500">
-              <option value="720p" selected>720p HD (1280×720 · 균형 추천)</option>
-              <option value="1080p">1080p FHD (1920×1080 · 초고화질)</option>
-              <option value="480p">480p SD (854×480 · 데이터 절약)</option>
-            </select>
-          </div>
-
-          <!-- 프레임 수(FPS) 제한 선택 -->
-          <div>
-            <label for="fpsSelect" class="block text-[11px] text-gray-400 mb-1">초당 프레임 제한 (FPS 발열 제어)</label>
-            <select id="fpsSelect" onchange="restartCameraIfActive()" class="w-full bg-surfaceHighlight border border-gray-700 rounded-xl px-3 py-2.5 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500">
-              <option value="10">10 FPS (초절전 · 최저 발열)</option>
-              <option value="15" selected>15 FPS (장시간 CCTV 추천)</option>
-              <option value="24">24 FPS (표준 영화 프레임)</option>
-              <option value="30">30 FPS (부드러운 고프레임)</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- 추가 자동화 옵션 -->
-        <div class="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-gray-800/80">
-          <label class="inline-flex items-center gap-2 cursor-pointer text-xs text-gray-300">
-            <input type="checkbox" id="aiAutoRecordToggle" checked class="w-4 h-4 rounded accent-emerald-500" />
-            <span>AI 감지 시 10초 자동 녹화 (사람/반려동물)</span>
-          </label>
-          <span id="currentStreamSpec" class="text-[11px] font-mono text-gray-400">대기 중</span>
-        </div>
-      </div>
-
-      <!-- 로컬 카메라 프리뷰 영역 -->
-      <div class="relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-gray-800 shadow-2xl">
-        <video id="localVideo" autoplay muted playsinline class="w-full h-full object-cover"></video>
-        <canvas id="cameraAiCanvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
-
-        <!-- 상단 상태 배지 -->
-        <div class="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
-          <span id="camLiveBadge" class="hidden px-2.5 py-1 rounded-lg bg-red-600/90 text-white text-[11px] font-bold tracking-wider flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-white animate-ping"></span> ON AIR
-          </span>
-          <span id="camSpecBadge" class="px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-sm text-gray-200 text-[11px] font-mono border border-white/10">
-            720p · 15fps
-          </span>
-          <span id="camAiBadge" class="hidden px-2.5 py-1 rounded-lg bg-emerald-600/85 text-white text-[11px] font-semibold">
-            🤖 AI 감시 중
-          </span>
-          <span id="camNightBadge" class="hidden px-2.5 py-1 rounded-lg bg-indigo-600/85 text-white text-[11px] font-semibold">
-            🌙 야간 증폭
-          </span>
-        </div>
-
-        <!-- 뷰어에서 말하기 수신 표시 -->
-        <div id="incomingTalkBanner" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-emerald-500 text-black text-xs font-bold shadow-lg animate-bounce">
-          🔊 뷰어에서 말하는 중...
-        </div>
-
-        <!-- 시작 전 안내 오버레이 -->
-        <div id="camPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center bg-surface/95 p-6 text-center">
-          <p class="text-sm font-bold text-white mb-1">카메라 송출이 대기 중입니다</p>
-          <p class="text-xs text-gray-400 mb-4">위에서 해상도와 프레임(FPS)을 확인한 뒤 아래 버튼을 눌러주세요.</p>
-          <button onclick="startCameraBroadcast()" class="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-sm font-bold text-white shadow-lg shadow-emerald-900/40 transition">
-            ▶ CCTV 송출 시작하기
-          </button>
-        </div>
-      </div>
-
-      <!-- 카메라 제어 버튼 바 -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <button onclick="switchCameraFacing()" class="p-3 rounded-xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 flex flex-col items-center gap-1 transition">
-          <span class="text-base">🔄</span>
-          <span>전/후면 전환</span>
-        </button>
-        <button onclick="toggleCameraAiLocal()" id="camAiBtn" class="p-3 rounded-xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 flex flex-col items-center gap-1 transition">
-          <span class="text-base">🤖</span>
-          <span>AI 감지 켜기</span>
-        </button>
-        <button onclick="enterOledSaver()" class="p-3 rounded-xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-amber-300 flex flex-col items-center gap-1 transition">
-          <span class="text-base">🌑</span>
-          <span>절전 화면 끄기</span>
-        </button>
-        <button onclick="stopCameraBroadcast()" class="p-3 rounded-xl bg-red-950/50 hover:bg-red-900/60 border border-red-900/50 text-xs font-semibold text-red-300 flex flex-col items-center gap-1 transition">
-          <span class="text-base">⏹️</span>
-          <span>송출 중지</span>
-        </button>
-      </div>
+      <video id="playbackPlayer" controls playsinline style="width:100%; border-radius:8px; background:#000; margin-bottom:10px;" class="hidden"></video>
+      <div id="clipList" style="max-height:220px; overflow-y:auto;"></div>
     </section>
-
-    <!-- [3] 뷰어 모드 (모니터링) 화면 -->
-    <section id="viewerSection" class="hidden space-y-4">
-      <!-- 연결 입력 바 -->
-      <div class="bg-surface border border-gray-800 rounded-2xl p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span id="viewerStatusDot" class="w-2.5 h-2.5 rounded-full bg-gray-500"></span>
-            <span id="viewerStatusText" class="text-xs font-semibold text-gray-300">카메라 ID를 입력하고 연결하세요</span>
-          </div>
-          <span id="remoteStreamInfo" class="text-[11px] font-mono text-gray-400">-</span>
-        </div>
-
-        <div class="flex gap-2">
-          <input id="targetPeerIdInput" type="text" placeholder="카메라 ID 입력 (예: cam-a1b2c3)" class="flex-1 bg-black/70 border border-gray-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white placeholder-gray-500 focus:outline-none focus:border-sky-500" />
-          <button id="connectBtn" onclick="connectToCamera()" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-95 text-xs font-bold text-white shadow-md transition">
-            연결
-          </button>
-        </div>
-      </div>
-
-      <!-- 원격 실시간 비디오 뷰포트 -->
-      <div class="relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-gray-800 shadow-2xl">
-        <video id="remoteVideo" autoplay playsinline class="w-full h-full object-contain"></video>
-        <canvas id="aiOverlayCanvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
-
-        <!-- 상단 상태 배지 -->
-        <div class="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
-          <span id="viewerLiveBadge" class="hidden px-2.5 py-1 rounded-lg bg-red-600/90 text-white text-[11px] font-bold tracking-wider flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-white animate-pulse"></span> LIVE
-          </span>
-          <span id="viewerNightBadge" class="hidden px-2.5 py-1 rounded-lg bg-indigo-600/90 text-white text-[11px] font-semibold">
-            🌙 자동 야간 보정 ON
-          </span>
-          <span id="viewerAiBadge" class="hidden px-2.5 py-1 rounded-lg bg-emerald-600/90 text-white text-[11px] font-semibold">
-            🤖 AI 프레임 ON
-          </span>
-          <span id="viewerRecBadge" class="hidden px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold animate-pulse">
-            ● REC 녹화 중
-          </span>
-        </div>
-
-        <!-- 대기 화면 플레이스홀더 -->
-        <div id="viewerPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center bg-surface/95 p-6 text-center">
-          <div class="w-12 h-12 rounded-2xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-xl mb-3">
-            📡
-          </div>
-          <p class="text-sm font-bold text-white mb-1">연결된 카메라가 없습니다</p>
-          <p class="text-xs text-gray-400">카메라 폰에서 복사한 링크로 접속하거나 ID를 입력해 주세요.</p>
-        </div>
-      </div>
-
-      <!-- 핵심 인터랙션: 무전기 말하기 (Push-to-Talk) & 녹화/스냅샷 -->
-      <div class="grid grid-cols-3 gap-2.5">
-        <!-- 눌러서 말하기 (PTT) -->
-        <button id="pttBtn"
-          onmousedown="startPushToTalk()" onmouseup="stopPushToTalk()" onmouseleave="stopPushToTalk()"
-          ontouchstart="startPushToTalk(event)" ontouchend="stopPushToTalk(event)"
-          class="col-span-1 p-3.5 rounded-2xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 flex flex-col items-center justify-center gap-1 transition select-none">
-          <span class="text-lg">🎙️</span>
-          <span id="pttLabel" class="text-xs font-bold">눌러서 말하기</span>
-        </button>
-
-        <!-- 수동 녹화 버튼 -->
-        <button id="manualRecBtn" onclick="toggleManualRecording()" class="p-3.5 rounded-2xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-gray-200 flex flex-col items-center justify-center gap-1 transition">
-          <span class="text-lg">⏺️</span>
-          <span id="manualRecLabel" class="text-xs font-semibold">수동 녹화</span>
-        </button>
-
-        <!-- 스냅샷 저장 -->
-        <button onclick="takeSnapshot()" class="p-3.5 rounded-2xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-gray-200 flex flex-col items-center justify-center gap-1 transition">
-          <span class="text-lg">📸</span>
-          <span class="text-xs font-semibold">스냅샷 저장</span>
-        </button>
-      </div>
-
-      <!-- Pro 원격 제어 패널 -->
-      <div class="bg-surface border border-gray-800 rounded-2xl p-4 space-y-3">
-        <h3 class="text-xs font-bold text-gray-300">🎛️ 원격 카메라 및 AI 제어</h3>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <!-- AI 프레임 토글 -->
-          <button id="toggleAiBtn" onclick="toggleViewerAi()" class="p-3 rounded-xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 flex flex-col items-center gap-1 transition">
-            <span class="text-base">🤖</span>
-            <span>AI 프레임</span>
-          </button>
-
-          <!-- 자동 저조도 나이트 비전 -->
-          <button id="toggleNightBtn" onclick="toggleAutoNightVision()" class="p-3 rounded-xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 flex flex-col items-center gap-1 transition">
-            <span class="text-base">🌙</span>
-            <span>저조도 자동</span>
-          </button>
-
-          <!-- 전/후면 카메라 전환 명령 -->
-          <button onclick="sendRemoteCommand('SWITCH_CAMERA')" class="p-3 rounded-xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 flex flex-col items-center gap-1 transition">
-            <span class="text-base">🔄</span>
-            <span>전/후면 전환</span>
-          </button>
-
-          <!-- 보조 조명 (Screen Torch) -->
-          <button id="toggleTorchBtn" onclick="toggleRemoteTorch()" class="p-3 rounded-xl bg-surfaceHighlight hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-200 flex flex-col items-center gap-1 transition">
-            <span class="text-base">🔦</span>
-            <span>보조 조명</span>
-          </button>
-        </div>
-      </div>
-    </section>
-
   </main>
 
-  <!-- 숨겨진 오디오/무음 루프 엘리먼트 (iOS Safari 오디오 잠금 해제 및 백그라운드 유지용) -->
-  <audio id="remoteAudioPlayer" autoplay playsinline class="hidden"></audio>
-  <canvas id="luminanceCanvas" width="64" height="36" class="hidden"></canvas>
-
-  <footer class="w-full py-3 text-center text-[11px] text-gray-600 border-t border-gray-900/80">
-    WebRTC P2P 암호화 직접 연결 · 서버에 영상이 저장되지 않습니다
-  </footer>
-
   <script>
-    // =========================================================================
-    // 1. 전역 상태 변수 및 설정
-    // =========================================================================
+    // 다중 STUN 서버 설정 (모바일 LTE/5G <-> PC NAT 통과율 극대화)
+    const PEER_CONFIG = {
+      debug: 1,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:stun.cloudflare.com:3478' },
+          { urls: 'stun:global.stun.twilio.com:3478' }
+        ],
+        iceCandidatePoolSize: 10
+      }
+    };
+
     let peer = null;
-    let currentMode = null; // 'camera' | 'viewer'
+    let currentCall = null;
+    let dataConn = null;
     let localStream = null;
-    let remoteStream = null;
-    let dataConnections = []; // 카메라 모드에서 연결된 뷰어들
-    let viewerDataConn = null; // 뷰어 모드에서 카메라와의 데이터 채널
-    let activeMediaCalls = [];
-
-    // 카메라 설정 상태
-    let currentFacingMode = 'environment'; // 'environment' (후면) | 'user' (전면)
-    let isBroadcasting = false;
+    let videoDevices = [];
+    let currentDeviceIndex = 0;
     let wakeLock = null;
-    let audioCtx = null;
 
-    // Pro 기능 상태
+    // 상태 플래그
+    let aiEnabled = false;
+    let nightEnabled = false;
     let cocoModel = null;
-    let isAiLoading = false;
-    let isViewerAiEnabled = false;
-    let isCameraAiEnabled = false;
-    let aiLoopId = null;
-
-    let isAutoNightVision = false;
-    let nightCheckInterval = null;
-    let isRemoteTorchOn = false;
-
-    // 녹화 및 IndexedDB 상태
     let mediaRecorder = null;
     let recordedChunks = [];
     let isRecording = false;
-    let autoRecordCooldown = false;
-    let db = null;
+    let autoRecCooldown = false;
+    let torchOn = false;
 
-    // 무전기(PTT) 상태
-    let pttStream = null;
-    let pttCall = null;
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramCamId = urlParams.get('id');
 
-    // OLED 절전 더블탭 타이머
-    let lastSaverTap = 0;
-
-    // 해상도 프리셋 맵
-    const RESOLUTION_PRESETS = {
-      '480p': { width: { ideal: 854 }, height: { ideal: 480 }, label: '480p SD' },
-      '720p': { width: { ideal: 1280 }, height: { ideal: 720 }, label: '720p HD' },
-      '1080p': { width: { ideal: 1920 }, height: { ideal: 1080 }, label: '1080p FHD' }
-    };
-
-    // =========================================================================
-    // 2. 초기화 및 IndexedDB 설정 (플레이백 저장소)
-    // =========================================================================
-    window.addEventListener('DOMContentLoaded', async () => {
-      await initIndexedDB();
-      await refreshPlaybackCount();
-
-      // URL 파라미터에 ?id=... 가 있으면 자동으로 뷰어 모드 진입
-      const params = new URLSearchParams(window.location.search);
-      const targetId = params.get('id');
-      if (targetId) {
-        selectMode('viewer');
-        document.getElementById('targetPeerIdInput').value = targetId;
-        showToast('공유 링크 감지: 연결 버튼을 누르면 바로 시청합니다.');
-      }
-    });
-
-    function initIndexedDB() {
-      return new Promise((resolve) => {
-        const request = indexedDB.open('HomeCamProDB', 1);
-        request.onupgradeneeded = (e) => {
-          const database = e.target.result;
-          if (!database.objectStoreNames.contains('clips')) {
-            database.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
-          }
-        };
-        request.onsuccess = (e) => {
-          db = e.target.result;
-          resolve();
-        };
-        request.onerror = () => resolve();
-      });
+    function setStatus(text, state = 'warn') {
+      document.getElementById('statusText').textContent = text;
+      const dot = document.getElementById('statusDot');
+      dot.className = 'dot ' + state;
     }
 
-    function saveClipToDB(blob, triggerType = '수동 녹화') {
-      if (!db || !blob || blob.size === 0) return;
-      const tx = db.transaction(['clips'], 'readwrite');
-      const store = tx.objectStore('clips');
-      const item = {
-        blob,
-        trigger: triggerType,
-        timestamp: new Date().toLocaleString('ko-KR'),
-        sizeMB: (blob.size / (1024 * 1024)).toFixed(2)
-      };
-      store.add(item);
-      tx.oncomplete = () => {
-        refreshPlaybackCount();
-        showToast(`🎞️ 녹화 저장 완료 (${triggerType}, ${item.sizeMB}MB)`);
-      };
-    }
-
-    function refreshPlaybackCount() {
-      if (!db) return;
-      const tx = db.transaction(['clips'], 'readonly');
-      const req = tx.objectStore('clips').count();
-      req.onsuccess = () => {
-        document.getElementById('clipCountBadge').textContent = req.result;
-      };
-    }
-
-    // =========================================================================
-    // 3. UI 모드 전환 및 유틸리티
-    // =========================================================================
-    function showToast(msg) {
-      const banner = document.getElementById('toastBanner');
-      document.getElementById('toastText').textContent = msg;
-      banner.classList.remove('hidden');
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => banner.classList.add('hidden'), 4500);
-    }
-
-    function hideToast() {
-      document.getElementById('toastBanner').classList.add('hidden');
-    }
-
-    function selectMode(mode) {
-      currentMode = mode;
-      document.getElementById('modeSelectSection').classList.add('hidden');
-      document.getElementById('resetModeBtn').classList.remove('hidden');
-
-      if (mode === 'camera') {
-        document.getElementById('cameraSection').classList.remove('hidden');
-        document.getElementById('viewerSection').classList.add('hidden');
-        initCameraPeer();
-      } else {
-        document.getElementById('viewerSection').classList.remove('hidden');
-        document.getElementById('cameraSection').classList.add('hidden');
-        initViewerPeer();
-      }
-    }
-
-    function resetToHome() {
-      stopCameraBroadcast();
-      if (peer) {
-        peer.destroy();
-        peer = null;
-      }
-      currentMode = null;
-      document.getElementById('cameraSection').classList.add('hidden');
-      document.getElementById('viewerSection').classList.add('hidden');
-      document.getElementById('resetModeBtn').classList.add('hidden');
-      document.getElementById('modeSelectSection').classList.remove('hidden');
-    }
-
-    // =========================================================================
-    // 4. 카메라 모드 (해상도 + FPS 발열 제어 + iOS Safari 오디오 잠금해제)
-    // =========================================================================
-    function generateShortCamId() {
-      const saved = localStorage.getItem('homecam_fixed_id');
-      if (saved) return saved;
-      const newId = 'cam-' + Math.random().toString(36).substring(2, 8);
-      localStorage.setItem('homecam_fixed_id', newId);
-      return newId;
-    }
-
-    function initCameraPeer() {
+    function initPeer(customId = null) {
       if (peer) peer.destroy();
-      const myId = generateShortCamId();
-      peer = new Peer(myId, {
-        debug: 1,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' }
-          ]
+      const id = customId || ('cam-' + Math.random().toString(36).substring(2, 8));
+      peer = new Peer(id, PEER_CONFIG);
+
+      peer.on('open', (assignedId) => {
+        document.getElementById('myCamId').value = assignedId;
+        setStatus('서버 준비 완료 (ID: ' + assignedId + ')', 'ok');
+        if (paramCamId && document.getElementById('viewSection').classList.contains('hidden') === false) {
+          connectToCamera();
         }
       });
 
-      peer.on('open', (id) => {
-        document.getElementById('myPeerIdDisplay').textContent = id;
-        document.getElementById('camStatusDot').className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
-        document.getElementById('camStatusText').textContent = '시그널링 서버 연결됨 (대기 중)';
-      });
-
-      // 뷰어의 데이터 채널 연결 수신
-      peer.on('connection', (conn) => {
-        dataConnections.push(conn);
-        updateViewerCount();
-
-        conn.on('open', () => {
-          sendCameraSpecToViewers();
-        });
-
-        conn.on('data', (data) => {
-          handleRemoteCommandOnCamera(data);
-        });
-
-        conn.on('close', () => {
-          dataConnections = dataConnections.filter(c => c !== conn);
-          updateViewerCount();
-        });
-      });
-
-      // 뷰어로부터 걸려오는 통화 수신 (영상 요청 또는 PTT 음성 송출)
+      // 카메라 측: 뷰어로부터 미디어 연결(화상/음성) 수신
       peer.on('call', (call) => {
-        // 뷰어가 무전기(PTT)로 말을 걸어온 경우
-        if (call.metadata && call.metadata.type === 'ptt') {
-          call.answer();
-          call.on('stream', (voiceStream) => {
-            const audioEl = document.getElementById('remoteAudioPlayer');
-            audioEl.srcObject = voiceStream;
+        setStatus('뷰어 연결 요청 수신 중...', 'warn');
+        // 송출 중인 localStream이 있으면 응답, 없으면 먼저 카메라 가동 후 응답
+        const answerCall = (stream) => {
+          call.answer(stream);
+          currentCall = call;
+          call.on('stream', (viewerAudioStream) => {
+            const audioEl = document.getElementById('remoteAudio');
+            audioEl.srcObject = viewerAudioStream;
             audioEl.play().catch(() => {});
-            document.getElementById('incomingTalkBanner').classList.remove('hidden');
           });
-          call.on('close', () => {
-            document.getElementById('incomingTalkBanner').classList.add('hidden');
-          });
-          return;
-        }
+          call.on('close', () => setStatus('뷰어 연결 종료됨 (대기 중)', 'warn'));
+          setStatus('뷰어 실시간 연결됨!', 'ok');
+          document.getElementById('netInfo').textContent = 'P2P 스트리밍 활성';
+        };
 
-        // 일반 뷰어 영상 요청 응답
         if (localStream) {
-          call.answer(localStream);
-          activeMediaCalls.push(call);
-          call.on('close', () => {
-            activeMediaCalls = activeMediaCalls.filter(c => c !== call);
-          });
+          answerCall(localStream);
+        } else {
+          startCamera().then(() => answerCall(localStream));
         }
+      });
+
+      // 카메라 측: 원격 제어 데이터 채널 수신
+      peer.on('connection', (conn) => {
+        dataConn = conn;
+        conn.on('data', (data) => {
+          if (data.cmd === 'switch_cam') switchCameraDevice();
+          if (data.cmd === 'toggle_torch') {
+            torchOn = !torchOn;
+            document.getElementById('torchOverlay').style.opacity = torchOn ? '0.85' : '0';
+          }
+        });
       });
 
       peer.on('disconnected', () => {
-        document.getElementById('camStatusDot').className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
-        document.getElementById('camStatusText').textContent = '재연결 시도 중...';
+        setStatus('시그널링 서버 재연결 중...', 'warn');
         peer.reconnect();
+      });
+
+      peer.on('error', (err) => {
+        setStatus('연결 오류: ' + err.type, 'err');
       });
     }
 
-    function updateViewerCount() {
-      const count = dataConnections.length;
-      document.getElementById('viewerCountBadge').textContent = `접속 뷰어: ${count}명`;
-      document.getElementById('saverStatusText').textContent = `연결된 뷰어: ${count}명 · ${isBroadcasting ? '송출 중' : '대기'}`;
+    function switchMode(mode) {
+      const isCam = mode === 'cam';
+      document.getElementById('tabCam').classList.toggle('active', isCam);
+      document.getElementById('tabView').classList.toggle('active', !isCam);
+      document.getElementById('camSection').classList.toggle('hidden', !isCam);
+      document.getElementById('viewSection').classList.toggle('hidden', isCam);
     }
 
-    function getSelectedVideoConstraints() {
-      const resKey = document.getElementById('resolutionSelect').value;
-      const fpsVal = parseInt(document.getElementById('fpsSelect').value, 10) || 15;
-      const preset = RESOLUTION_PRESETS[resKey] || RESOLUTION_PRESETS['720p'];
-
-      return {
-        facingMode: { ideal: currentFacingMode },
-        width: preset.width,
-        height: preset.height,
-        frameRate: { ideal: fpsVal, max: fpsVal }
-      };
-    }
-
-    async function startCameraBroadcast() {
+    // 카메라 목록 확보 + 트랙 교체 방식(권한 재요청 방지)
+    async function startCamera(useDeviceId = null) {
       try {
-        // iOS Safari 스피커 자동재생 잠금 선제 해제 (PTT 무전기 수신용)
-        unlockSafariAudio();
-        await requestWakeLock();
+        const [w, h] = document.getElementById('resSelect').value.split('x').map(Number);
+        const fps = Number(document.getElementById('fpsSelect').value);
 
+        const videoConstraints = useDeviceId
+          ? { deviceId: { exact: useDeviceId }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } }
+          : { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } };
+
+        const newStream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: true
+        });
+
+        // 최초 1회 권한 획득 직후 기기의 모든 카메라 장치 목록을 캐싱
+        if (videoDevices.length === 0) {
+          const allDevices = await navigator.mediaDevices.enumerateDevices();
+          videoDevices = allDevices.filter(d => d.kind === 'videoinput');
+          const activeTrack = newStream.getVideoTracks()[0];
+          const activeId = activeTrack.getSettings().deviceId;
+          const foundIdx = videoDevices.findIndex(d => d.deviceId === activeId);
+          if (foundIdx >= 0) currentDeviceIndex = foundIdx;
+        }
+
+        // 기존 스트림 정리 및 WebRTC 송출 트랙 무중단 교체(replaceTrack)
         if (localStream) {
           localStream.getTracks().forEach(t => t.stop());
         }
+        localStream = newStream;
+        document.getElementById('localVideo').srcObject = localStream;
 
-        const videoConstraints = getSelectedVideoConstraints();
-        localStream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true
+        if (currentCall && currentCall.peerConnection) {
+          const newVideoTrack = localStream.getVideoTracks()[0];
+          const sender = currentCall.peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
+          if (sender && newVideoTrack) {
+            await sender.replaceTrack(newVideoTrack);
           }
-        });
-
-        const videoEl = document.getElementById('localVideo');
-        videoEl.srcObject = localStream;
-        if (currentFacingMode === 'user') {
-          videoEl.classList.add('mirror-video');
-        } else {
-          videoEl.classList.remove('mirror-video');
         }
 
-        isBroadcasting = true;
-        document.getElementById('camPlaceholder').classList.add('hidden');
-        document.getElementById('camLiveBadge').classList.remove('hidden');
-        document.getElementById('camStatusText').textContent = '고화질 실시간 송출 중';
-
-        // 실제 적용된 해상도 및 FPS 표시
-        const track = localStream.getVideoTracks()[0];
-        const settings = track.getSettings();
-        const fpsSelected = document.getElementById('fpsSelect').value;
-        const specText = `${settings.width || 1280}×${settings.height || 720} · ${Math.round(settings.frameRate || fpsSelected)}fps`;
-        document.getElementById('camSpecBadge').textContent = specText;
-        document.getElementById('currentStreamSpec').textContent = `활성 스트림: ${specText}`;
-
-        // 이미 연결된 뷰어가 있다면 스트림 트랙 교체 또는 재호출
-        sendCameraSpecToViewers();
-        dataConnections.forEach(conn => {
-          if (conn.open) {
-            const call = peer.call(conn.peer, localStream);
-            activeMediaCalls.push(call);
-          }
-        });
-
-        showToast(`송출 시작됨 (${specText})`);
-      } catch (err) {
-        console.error(err);
-        showToast('카메라/마이크 권한을 허용해 주세요: ' + err.message);
-      }
-    }
-
-    function restartCameraIfActive() {
-      if (isBroadcasting) {
-        startCameraBroadcast();
-      } else {
-        const resKey = document.getElementById('resolutionSelect').value;
-        const fpsVal = document.getElementById('fpsSelect').value;
-        document.getElementById('camSpecBadge').textContent = `${resKey} · ${fpsVal}fps`;
-      }
-    }
-
-    function stopCameraBroadcast() {
-      isBroadcasting = false;
-      if (localStream) {
-        localStream.getTracks().forEach(t => t.stop());
-        localStream = null;
-      }
-      if (aiLoopId) {
-        cancelAnimationFrame(aiLoopId);
-        aiLoopId = null;
-      }
-      document.getElementById('camPlaceholder').classList.remove('hidden');
-      document.getElementById('camLiveBadge').classList.add('hidden');
-      document.getElementById('camStatusText').textContent = '송출 중지됨';
-      document.getElementById('currentStreamSpec').textContent = '대기 중';
-    }
-
-    function switchCameraFacing() {
-      currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
-      showToast(currentFacingMode === 'user' ? '전면 카메라로 전환합니다' : '후면 카메라로 전환합니다');
-      if (isBroadcasting) {
-        startCameraBroadcast();
-      }
-    }
-
-    function sendCameraSpecToViewers() {
-      const resKey = document.getElementById('resolutionSelect').value;
-      const fpsVal = document.getElementById('fpsSelect').value;
-      dataConnections.forEach(conn => {
-        if (conn.open) {
-          conn.send({ type: 'SPEC_UPDATE', spec: `${resKey} · ${fpsVal}fps` });
+        // iOS 오디오 컨텍스트 잠금 해제 및 화면 꺼짐 방지
+        const audioEl = document.getElementById('remoteAudio');
+        audioEl.play().catch(() => {});
+        if ('wakeLock' in navigator && !wakeLock) {
+          navigator.wakeLock.request('screen').then(wl => wakeLock = wl).catch(() => {});
         }
-      });
-    }
 
-    // 뷰어에서 보낸 원격 명령 처리
-    function handleRemoteCommandOnCamera(data) {
-      if (!data || !data.type) return;
-      switch (data.type) {
-        case 'SWITCH_CAMERA':
-          switchCameraFacing();
-          break;
-        case 'TORCH':
-          toggleScreenTorch(data.state);
-          break;
-        case 'REQUEST_STREAM':
-          if (isBroadcasting && localStream && data.viewerId) {
-            const call = peer.call(data.viewerId, localStream);
-            activeMediaCalls.push(call);
-          }
-          break;
-      }
-    }
-
-    function toggleScreenTorch(forceState) {
-      const overlay = document.getElementById('screenTorchOverlay');
-      const next = typeof forceState === 'boolean' ? forceState : overlay.classList.contains('hidden');
-      if (next) {
-        overlay.classList.remove('hidden');
-        overlay.classList.add('flex');
-      } else {
-        overlay.classList.add('hidden');
-        overlay.classList.remove('flex');
-      }
-    }
-
-    // OLED 절전 블랙 스크린 제어
-    function enterOledSaver() {
-      const overlay = document.getElementById('oledSaverOverlay');
-      overlay.classList.remove('hidden');
-      overlay.classList.add('flex');
-      updateViewerCount();
-    }
-
-    function handleSaverTap() {
-      const now = Date.now();
-      if (now - lastSaverTap < 400) {
-        const overlay = document.getElementById('oledSaverOverlay');
-        overlay.classList.add('hidden');
-        overlay.classList.remove('flex');
-      } else {
-        document.getElementById('saverTapHint').textContent = '한 번 더 빠르게 탭하면 잠금이 해제됩니다';
-      }
-      lastSaverTap = now;
-    }
-
-    // iOS Safari 오디오 잠금 해제 및 Wake Lock
-    function unlockSafariAudio() {
-      try {
-        if (!audioCtx) {
-          const AudioContext = window.AudioContext || window.webkitAudioContext;
-          audioCtx = new AudioContext();
-        }
-        if (audioCtx.state === 'suspended') {
-          audioCtx.resume();
-        }
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        gain.gain.value = 0.001;
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.05);
-      } catch (e) {}
-    }
-
-    async function requestWakeLock() {
-      try {
-        if ('wakeLock' in navigator) {
-          wakeLock = await navigator.wakeLock.request('screen');
-        }
-      } catch (e) {}
-    }
-
-    function copyViewerLink() {
-      const id = document.getElementById('myPeerIdDisplay').textContent;
-      if (!id || id === '생성 중...') return;
-      const url = `${window.location.origin}${window.location.pathname}?id=${encodeURIComponent(id)}`;
-      
-      const tempInput = document.createElement('input');
-      tempInput.value = url;
-      document.body.appendChild(tempInput);
-      tempInput.select();
-      document.execCommand('copy');
-      document.body.removeChild(tempInput);
-      showToast('뷰어 접속 링크가 복사되었습니다! 카톡에 붙여넣기 하세요.');
-    }
-
-    // =========================================================================
-    // 5. 뷰어 모드 (실시간 수신, PTT 무전기, 녹화, AI 프레임, 나이트비전)
-    // =========================================================================
-    function initViewerPeer() {
-      if (peer) peer.destroy();
-      peer = new Peer({
-        debug: 1,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' }
-          ]
-        }
-      });
-
-      peer.on('open', () => {
-        document.getElementById('viewerStatusText').textContent = '연결 준비 완료';
-      });
-
-      // 카메라가 새로 송출을 시작했을 때 걸려오는 영상 스트림 수신
-      peer.on('call', (call) => {
-        call.answer();
-        call.on('stream', (stream) => {
-          attachRemoteStream(stream);
-        });
-      });
-    }
-
-    function connectToCamera() {
-      const targetId = document.getElementById('targetPeerIdInput').value.trim();
-      if (!targetId) {
-        showToast('카메라 ID를 입력해 주세요.');
-        return;
-      }
-
-      document.getElementById('viewerStatusDot').className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
-      document.getElementById('viewerStatusText').textContent = '카메라에 연결하는 중...';
-
-      if (viewerDataConn) viewerDataConn.close();
-      viewerDataConn = peer.connect(targetId, { reliable: true });
-
-      viewerDataConn.on('open', () => {
-        document.getElementById('viewerStatusDot').className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
-        document.getElementById('viewerStatusText').textContent = `연결됨 (${targetId})`;
-        viewerDataConn.send({ type: 'REQUEST_STREAM', viewerId: peer.id });
-      });
-
-      viewerDataConn.on('data', (data) => {
-        if (data && data.type === 'SPEC_UPDATE') {
-          document.getElementById('remoteStreamInfo').textContent = data.spec;
-        }
-      });
-
-      viewerDataConn.on('close', () => {
-        document.getElementById('viewerStatusDot').className = 'w-2.5 h-2.5 rounded-full bg-red-500';
-        document.getElementById('viewerStatusText').textContent = '카메라와 연결이 끊어졌습니다';
-        document.getElementById('viewerLiveBadge').classList.add('hidden');
-      });
-    }
-
-    function attachRemoteStream(stream) {
-      remoteStream = stream;
-      const videoEl = document.getElementById('remoteVideo');
-      videoEl.srcObject = stream;
-      videoEl.play().catch(() => {});
-
-      document.getElementById('viewerPlaceholder').classList.add('hidden');
-      document.getElementById('viewerLiveBadge').classList.remove('hidden');
-      showToast('실시간 고화질 영상이 연결되었습니다.');
-    }
-
-    function sendRemoteCommand(type, payload = {}) {
-      if (!viewerDataConn || !viewerDataConn.open) {
-        showToast('먼저 카메라와 연결해 주세요.');
-        return;
-      }
-      viewerDataConn.send({ type, ...payload });
-    }
-
-    function toggleRemoteTorch() {
-      isRemoteTorchOn = !isRemoteTorchOn;
-      sendRemoteCommand('TORCH', { state: isRemoteTorchOn });
-      const btn = document.getElementById('toggleTorchBtn');
-      if (isRemoteTorchOn) {
-        btn.classList.add('border-amber-400', 'text-amber-300');
-        showToast('카메라 폰의 화면 보조 조명을 켰습니다.');
-      } else {
-        btn.classList.remove('border-amber-400', 'text-amber-300');
-        showToast('보조 조명을 껐습니다.');
-      }
-    }
-
-    // =========================================================================
-    // 6. 양방향 말하기 (Push-to-Talk 무전기)
-    // =========================================================================
-    async function startPushToTalk(e) {
-      if (e) e.preventDefault();
-      const targetId = document.getElementById('targetPeerIdInput').value.trim();
-      if (!targetId || !viewerDataConn || !viewerDataConn.open) {
-        showToast('카메라 연결 후 말하기를 사용할 수 있습니다.');
-        return;
-      }
-
-      try {
-        pttStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        pttCall = peer.call(targetId, pttStream, { metadata: { type: 'ptt' } });
-
-        const btn = document.getElementById('pttBtn');
-        btn.classList.add('ptt-active', 'bg-emerald-500', 'text-black');
-        document.getElementById('pttLabel').textContent = '말하는 중...';
-      } catch (err) {
-        showToast('마이크 권한을 허용해 주세요.');
-      }
-    }
-
-    function stopPushToTalk(e) {
-      if (e) e.preventDefault();
-      if (pttCall) {
-        pttCall.close();
-        pttCall = null;
-      }
-      if (pttStream) {
-        pttStream.getTracks().forEach(t => t.stop());
-        pttStream = null;
-      }
-      const btn = document.getElementById('pttBtn');
-      btn.classList.remove('ptt-active', 'bg-emerald-500', 'text-black');
-      document.getElementById('pttLabel').textContent = '눌러서 말하기';
-    }
-
-    // =========================================================================
-    // 7. AI 객체 감지 프레임 (TensorFlow.js COCO-SSD)
-    // =========================================================================
-    async function ensureCocoModel() {
-      if (cocoModel) return cocoModel;
-      if (isAiLoading) return null;
-      isAiLoading = true;
-      showToast('🤖 AI 객체 인식 모델을 불러오는 중입니다 (최초 1회 약 3초)...');
-      try {
-        cocoModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
-        showToast('🤖 AI 객체 인식 준비 완료!');
+        document.getElementById('btnStartCam').textContent = '● 송출 중';
+        document.getElementById('btnStartCam').className = 'btn-success';
+        setStatus('카메라 송출 중 (뷰어 대기)', 'ok');
       } catch (e) {
-        showToast('AI 모델 로드 실패 (네트워크 확인 필요)');
+        setStatus('카메라 접근 실패: ' + e.message, 'err');
       }
-      isAiLoading = false;
-      return cocoModel;
     }
 
-    async function toggleViewerAi() {
-      isViewerAiEnabled = !isViewerAiEnabled;
-      const btn = document.getElementById('toggleAiBtn');
-      const badge = document.getElementById('viewerAiBadge');
-
-      if (isViewerAiEnabled) {
-        const model = await ensureCocoModel();
-        if (!model) {
-          isViewerAiEnabled = false;
-          return;
-        }
-        btn.classList.add('border-emerald-400', 'text-emerald-300');
-        badge.classList.remove('hidden');
-        runAiDetectionLoop('remoteVideo', 'aiOverlayCanvas', false);
+    async function switchCameraDevice() {
+      if (videoDevices.length <= 1) {
+        // 장치 목록이 1개뿐인 경우 재조회 시도
+        const all = await navigator.mediaDevices.enumerateDevices();
+        videoDevices = all.filter(d => d.kind === 'videoinput');
+      }
+      if (videoDevices.length > 1) {
+        currentDeviceIndex = (currentDeviceIndex + 1) % videoDevices.length;
+        const nextDevice = videoDevices[currentDeviceIndex];
+        await startCamera(nextDevice.deviceId);
+        setStatus(`카메라 전환됨 (${currentDeviceIndex + 1}/${videoDevices.length})`, 'ok');
       } else {
-        btn.classList.remove('border-emerald-400', 'text-emerald-300');
-        badge.classList.add('hidden');
-        clearCanvas('aiOverlayCanvas');
+        setStatus('전환할 보조 카메라를 찾을 수 없습니다.', 'warn');
       }
     }
 
-    async function toggleCameraAiLocal() {
-      isCameraAiEnabled = !isCameraAiEnabled;
-      const btn = document.getElementById('camAiBtn');
-      const badge = document.getElementById('camAiBadge');
+    function restartCameraStream() {
+      if (!localStream) return;
+      const devId = videoDevices[currentDeviceIndex]?.deviceId || null;
+      startCamera(devId);
+    }
 
-      if (isCameraAiEnabled) {
-        const model = await ensureCocoModel();
-        if (!model) {
-          isCameraAiEnabled = false;
-          return;
-        }
-        btn.classList.add('border-emerald-400', 'text-emerald-300');
-        badge.classList.remove('hidden');
-        runAiDetectionLoop('localVideo', 'cameraAiCanvas', true);
+    function copyShareLink() {
+      const id = document.getElementById('myCamId').value;
+      const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
+      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크가 복사되었습니다!\n' + url));
+    }
+
+    function toggleOled(show) {
+      document.getElementById('oledOverlay').classList.toggle('hidden', !show);
+    }
+
+    // ================= 뷰어 모드 로직 =================
+    async function connectToCamera() {
+      const targetId = document.getElementById('targetCamId').value.trim();
+      if (!targetId) return alert('접속할 카메라 ID를 입력하세요.');
+      if (!peer || !peer.id) return alert('서버 초기화 중입니다. 1초 뒤 다시 눌러주세요.');
+
+      setStatus('카메라(' + targetId + ')에 P2P 연결 시도 중...', 'warn');
+
+      // 제어 채널 연결
+      dataConn = peer.connect(targetId, { reliable: true });
+      dataConn.on('open', () => {
+        document.getElementById('netInfo').textContent = '제어 채널 연결됨';
+      });
+
+      // PC/뷰어에 마이크가 없어도 수신 전용 빈 오디오 트랙을 생성해 PeerJS call이 실패하지 않도록 보장
+      let outgoingStream;
+      try {
+        outgoingStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        // 기본은 음소거 상태로 두고 말하기 버튼 누를 때만 활성
+        outgoingStream.getAudioTracks().forEach(t => t.enabled = false);
+      } catch (e) {
+        // 마이크 없는 데스크톱 PC 환경을 위한 무음 오디오 스트림 폴백
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const dst = ctx.createMediaStreamDestination();
+        outgoingStream = dst.stream;
+      }
+
+      const call = peer.call(targetId, outgoingStream);
+      if (!call) {
+        setStatus('호출 생성 실패 - ID를 확인하세요.', 'err');
+        return;
+      }
+      currentCall = call;
+
+      call.on('stream', (remoteStream) => {
+        const videoEl = document.getElementById('remoteVideo');
+        videoEl.srcObject = remoteStream;
+        videoEl.play().catch(() => {});
+        setStatus('실시간 고화질 영상 수신 중!', 'ok');
+        document.getElementById('netInfo').textContent = 'P2P 연결 완료';
+        startRenderLoop();
+      });
+
+      call.on('close', () => setStatus('카메라와의 연결이 종료되었습니다.', 'err'));
+      call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
+    }
+
+    function sendCommand(cmd) {
+      if (dataConn && dataConn.open) {
+        dataConn.send({ cmd });
       } else {
-        btn.classList.remove('border-emerald-400', 'text-emerald-300');
-        badge.classList.add('hidden');
-        clearCanvas('cameraAiCanvas');
+        alert('카메라와 먼저 연결하세요.');
       }
     }
 
-    function clearCanvas(canvasId) {
-      const c = document.getElementById(canvasId);
-      if (c) {
-        const ctx = c.getContext('2d');
-        ctx.clearRect(0, 0, c.width, c.height);
-      }
+    function startTalk() {
+      if (!currentCall || !currentCall.localStream) return;
+      currentCall.localStream.getAudioTracks().forEach(t => t.enabled = true);
+      document.getElementById('btnPtt').classList.add('btn-active');
+      document.getElementById('btnPtt').textContent = '🔊 말하는 중...';
     }
 
-    async function runAiDetectionLoop(videoId, canvasId, isCameraSide) {
-      const video = document.getElementById(videoId);
-      const canvas = document.getElementById(canvasId);
+    function stopTalk() {
+      if (!currentCall || !currentCall.localStream) return;
+      currentCall.localStream.getAudioTracks().forEach(t => t.enabled = false);
+      document.getElementById('btnPtt').classList.remove('btn-active');
+      document.getElementById('btnPtt').textContent = '🎙️ 눌러서 말하기';
+    }
+
+    // ================= AI 감지 + 야간 저조도 보정 루프 =================
+    async function toggleAI() {
+      aiEnabled = !aiEnabled;
+      const btn = document.getElementById('btnAi');
+      btn.classList.toggle('btn-active', aiEnabled);
+      btn.textContent = aiEnabled ? '🤖 AI 로딩 중...' : '🤖 AI 감지 OFF';
+      if (aiEnabled && !cocoModel) {
+        cocoModel = await cocoSsd.load();
+      }
+      if (aiEnabled) btn.textContent = '🤖 AI 감지 ON';
+    }
+
+    function toggleNightVision() {
+      nightEnabled = !nightEnabled;
+      const btn = document.getElementById('btnNight');
+      btn.classList.toggle('btn-active', nightEnabled);
+      btn.textContent = nightEnabled ? '🌃 야간보정 ON' : '🌃 야간보정 OFF';
+      document.getElementById('remoteVideo').style.filter = nightEnabled ? 'brightness(2.1) contrast(1.35) saturate(0.6)' : 'none';
+    }
+
+    let lastAiTime = 0;
+    async function startRenderLoop() {
+      const video = document.getElementById('remoteVideo');
+      const canvas = document.getElementById('overlayCanvas');
       const ctx = canvas.getContext('2d');
 
-      async function detectFrame() {
-        const active = isCameraSide ? isCameraAiEnabled : isViewerAiEnabled;
-        if (!active || !cocoModel) return;
-
-        if (video.readyState === 4 && video.videoWidth > 0) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
+      async function frame(now) {
+        if (video.readyState >= 2) {
+          if (canvas.width !== video.videoWidth) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+          }
           ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-          try {
+          if (aiEnabled && cocoModel && now - lastAiTime > 450) {
+            lastAiTime = now;
             const predictions = await cocoModel.detect(video);
-            let detectedTarget = null;
+            predictions.forEach(p => {
+              if (p.score > 0.55) {
+                ctx.strokeStyle = '#10b981';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(...p.bbox);
+                ctx.fillStyle = '#10b981';
+                ctx.font = 'bold 16px sans-serif';
+                ctx.fillText(`${p.class} ${Math.round(p.score * 100)}%`, p.bbox[0], Math.max(18, p.bbox[1] - 6));
 
-            predictions.forEach(pred => {
-              if (pred.score < 0.52) return;
-              const [x, y, w, h] = pred.bbox;
-              const labelKo = translateLabel(pred.class);
-              const pct = Math.round(pred.score * 100);
-
-              if (['person', 'cat', 'dog'].includes(pred.class)) {
-                detectedTarget = labelKo;
+                if ((p.class === 'cat' || p.class === 'person') && !isRecording && !autoRecCooldown) {
+                  triggerAutoClip(p.class);
+                }
               }
-
-              // 바운딩 박스 그리기
-              ctx.strokeStyle = '#10b981';
-              ctx.lineWidth = Math.max(2, canvas.width / 320);
-              ctx.strokeRect(x, y, w, h);
-
-              // 라벨 배경
-              ctx.fillStyle = 'rgba(16, 185, 129, 0.9)';
-              const text = `${labelKo} ${pct}%`;
-              ctx.font = `bold ${Math.max(13, Math.round(canvas.width / 55))}px Inter, sans-serif`;
-              const textW = ctx.measureText(text).width + 12;
-              ctx.fillRect(x, Math.max(0, y - 24), textW, 24);
-
-              ctx.fillStyle = '#000000';
-              ctx.fillText(text, x + 6, Math.max(17, y - 7));
             });
-
-            // 카메라 측 AI 자동 녹화 트리거
-            if (isCameraSide && detectedTarget && document.getElementById('aiAutoRecordToggle').checked) {
-              triggerAutoClipRecording(localStream, `AI 감지 (${detectedTarget})`);
-            }
-          } catch (e) {}
-        }
-
-        setTimeout(() => {
-          if (isCameraSide ? isCameraAiEnabled : isViewerAiEnabled) {
-            aiLoopId = requestAnimationFrame(detectFrame);
           }
-        }, 250); // CPU/발열 절약을 위해 초당 약 4회 추론
-      }
-
-      detectFrame();
-    }
-
-    function translateLabel(cls) {
-      const map = {
-        person: '사람',
-        cat: '고양이',
-        dog: '강아지',
-        bird: '새',
-        chair: '의자',
-        couch: '소파',
-        bed: '침대',
-        cell_phone: '스마트폰'
-      };
-      return map[cls] || cls;
-    }
-
-    // =========================================================================
-    // 8. 저조도 자동 보정 (Auto Night Vision)
-    // =========================================================================
-    function toggleAutoNightVision() {
-      isAutoNightVision = !isAutoNightVision;
-      const btn = document.getElementById('toggleNightBtn');
-      const badge = document.getElementById('viewerNightBadge');
-      const video = document.getElementById('remoteVideo');
-
-      if (isAutoNightVision) {
-        btn.classList.add('border-indigo-400', 'text-indigo-300');
-        showToast('🌙 자동 저조도 나이트 비전 감시를 시작합니다.');
-        nightCheckInterval = setInterval(() => {
-          if (!video || video.readyState < 2) return;
-          const lum = measureVideoLuminance(video);
-          if (lum < 58) {
-            video.classList.add('night-vision-active');
-            badge.classList.remove('hidden');
-          } else if (lum > 75) {
-            video.classList.remove('night-vision-active');
-            badge.classList.add('hidden');
-          }
-        }, 1500);
-      } else {
-        btn.classList.remove('border-indigo-400', 'text-indigo-300');
-        clearInterval(nightCheckInterval);
-        video.classList.remove('night-vision-active');
-        badge.classList.add('hidden');
-        showToast('저조도 자동 보정이 꺼졌습니다.');
-      }
-    }
-
-    function measureVideoLuminance(videoEl) {
-      const canvas = document.getElementById('luminanceCanvas');
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      let total = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        total += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      }
-      return total / (data.length / 4);
-    }
-
-    // =========================================================================
-    // 9. 수동/자동 녹화 (iOS Safari MP4/WebM 호환) & 스냅샷 & 플레이백 모달
-    // =========================================================================
-    function getSupportedRecorderMimeType() {
-      const types = [
-        'video/mp4;codecs=h264',
-        'video/mp4',
-        'video/webm;codecs=vp9',
-        'video/webm'
-      ];
-      for (const t of types) {
-        if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) {
-          return t;
         }
+        requestAnimationFrame(frame);
       }
-      return '';
+      requestAnimationFrame(frame);
     }
 
-    function toggleManualRecording() {
+    // ================= 녹화 및 IndexedDB 플레이백 =================
+    function toggleRecord() {
       if (isRecording) {
-        stopRecording();
-      } else {
-        if (!remoteStream) {
-          showToast('연결된 영상이 있어야 녹화할 수 있습니다.');
-          return;
-        }
-        startRecording(remoteStream, '수동 녹화');
-      }
-    }
-
-    function startRecording(stream, triggerLabel) {
-      if (isRecording || !stream) return;
-      try {
-        recordedChunks = [];
-        const mimeType = getSupportedRecorderMimeType();
-        mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-
-        mediaRecorder.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) recordedChunks.push(e.data);
-        };
-
-        mediaRecorder.onstop = () => {
-          const finalType = mediaRecorder.mimeType || 'video/mp4';
-          const blob = new Blob(recordedChunks, { type: finalType });
-          saveClipToDB(blob, triggerLabel);
-          isRecording = false;
-          document.getElementById('viewerRecBadge').classList.add('hidden');
-          document.getElementById('manualRecLabel').textContent = '수동 녹화';
-          document.getElementById('manualRecBtn').classList.remove('border-rose-500', 'text-rose-400');
-        };
-
-        mediaRecorder.start(1000);
-        isRecording = true;
-        document.getElementById('viewerRecBadge').classList.remove('hidden');
-        document.getElementById('manualRecLabel').textContent = '녹화 중지';
-        document.getElementById('manualRecBtn').classList.add('border-rose-500', 'text-rose-400');
-        showToast('⏺️ 녹화가 시작되었습니다.');
-      } catch (e) {
-        showToast('이 브라우저에서는 녹화를 시작할 수 없습니다.');
-      }
-    }
-
-    function stopRecording() {
-      if (mediaRecorder && isRecording) {
         mediaRecorder.stop();
+        isRecording = false;
+        document.getElementById('btnRec').classList.remove('btn-active');
+        document.getElementById('btnRec').textContent = '⏺️ 수동 녹화';
+      } else {
+        startRecording('수동 녹화');
+        document.getElementById('btnRec').classList.add('btn-active');
+        document.getElementById('btnRec').textContent = '⏹️ 녹화 중지';
       }
     }
 
-    function triggerAutoClipRecording(stream, reason) {
-      if (isRecording || autoRecordCooldown || !stream) return;
-      autoRecordCooldown = true;
-      startRecording(stream, reason);
+    function triggerAutoClip(label) {
+      autoRecCooldown = true;
+      startRecording(`AI 감지 (${label})`);
       setTimeout(() => {
-        stopRecording();
-      }, 10000); // 10초 이벤트 클립
-      setTimeout(() => {
-        autoRecordCooldown = false;
-      }, 25000); // 25초 쿨다운
+        if (isRecording && mediaRecorder) {
+          mediaRecorder.stop();
+          isRecording = false;
+        }
+      }, 10000);
+      setTimeout(() => autoRecCooldown = false, 25000);
+    }
+
+    function startRecording(label) {
+      const stream = document.getElementById('remoteVideo').srcObject;
+      if (!stream) return alert('수신 중인 영상이 없습니다.');
+      recordedChunks = [];
+      const mimeType = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+      mediaRecorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: mimeType });
+        saveClipToDB(blob, label);
+      };
+      mediaRecorder.start();
+      isRecording = true;
     }
 
     function takeSnapshot() {
       const video = document.getElementById('remoteVideo');
-      if (!video || video.readyState < 2) {
-        showToast('캡처할 실시간 영상이 없습니다.');
-        return;
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (video.classList.contains('night-vision-active')) {
-        ctx.filter = 'brightness(2.15) contrast(1.45) saturate(0.75)';
-      }
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      const link = document.createElement('a');
-      link.download = `HomeCam_${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-      showToast('📸 스냅샷 이미지가 저장되었습니다.');
+      if (!video.videoWidth) return;
+      const c = document.createElement('canvas');
+      c.width = video.videoWidth;
+      c.height = video.videoHeight;
+      c.getContext('2d').drawImage(video, 0, 0);
+      const a = document.createElement('a');
+      a.href = c.toDataURL('image/jpeg', 0.92);
+      a.download = `homecam_${Date.now()}.jpg`;
+      a.click();
     }
 
-    // 플레이백 모달 열기/닫기 및 목록 렌더링
-    function openPlaybackModal() {
-      const modal = document.getElementById('playbackModal');
-      modal.classList.remove('hidden');
-      modal.classList.add('flex');
-      renderPlaybackList();
+    // IndexedDB 관리
+    let db;
+    const req = indexedDB.open('HomeCamClipsDB', 1);
+    req.onupgradeneeded = e => e.target.result.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
+    req.onsuccess = e => { db = e.target.result; renderClipList(); };
+
+    function saveClipToDB(blob, label) {
+      const tx = db.transaction('clips', 'readwrite');
+      tx.objectStore('clips').add({ blob, label, time: new Date().toLocaleString() });
+      tx.oncomplete = () => renderClipList();
     }
 
-    function closePlaybackModal() {
-      const modal = document.getElementById('playbackModal');
-      const player = document.getElementById('playbackVideoPlayer');
-      player.pause();
-      player.src = '';
-      player.classList.add('hidden');
-      document.getElementById('playbackEmptyPlayer').classList.remove('hidden');
-      modal.classList.add('hidden');
-      modal.classList.remove('flex');
-    }
-
-    function renderPlaybackList() {
-      const container = document.getElementById('playbackListContainer');
+    function renderClipList() {
       if (!db) return;
-
-      const tx = db.transaction(['clips'], 'readonly');
-      const req = tx.objectStore('clips').getAll();
-      req.onsuccess = () => {
-        const items = req.result.reverse();
-        if (items.length === 0) {
-          container.innerHTML = '<p class="text-center text-gray-500 text-xs py-6">저장된 녹화 영상이 없습니다.</p>';
-          return;
-        }
-
-        container.innerHTML = items.map(item => `
-          <div class="p-3 rounded-xl bg-surfaceHighlight border border-gray-800 flex items-center justify-between gap-2">
-            <div>
-              <p class="text-xs font-bold text-white">${item.trigger}</p>
-              <p class="text-[11px] text-gray-400 mt-0.5">${item.timestamp} · ${item.sizeMB} MB</p>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button onclick="playSavedClip(${item.id})" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-bold text-white">
-                ▶ 재생
-              </button>
-              <button onclick="downloadSavedClip(${item.id})" class="px-2.5 py-1.5 rounded-lg bg-gray-700 hover:bg-gray-600 text-[11px] font-semibold text-gray-200">
-                저장
-              </button>
-              <button onclick="deleteSavedClip(${item.id})" class="px-2 py-1.5 rounded-lg bg-red-950/70 hover:bg-red-900 text-[11px] text-red-300">
-                삭제
-              </button>
-            </div>
-          </div>
-        `).join('');
-      };
-    }
-
-    function playSavedClip(id) {
-      const tx = db.transaction(['clips'], 'readonly');
-      const req = tx.objectStore('clips').get(id);
-      req.onsuccess = () => {
-        const item = req.result;
-        if (!item) return;
-        const url = URL.createObjectURL(item.blob);
-        const player = document.getElementById('playbackVideoPlayer');
-        document.getElementById('playbackEmptyPlayer').classList.add('hidden');
-        player.classList.remove('hidden');
-        player.src = url;
-        player.play();
-      };
-    }
-
-    function downloadSavedClip(id) {
-      const tx = db.transaction(['clips'], 'readonly');
-      const req = tx.objectStore('clips').get(id);
-      req.onsuccess = () => {
-        const item = req.result;
-        if (!item) return;
-        const ext = item.blob.type.includes('webm') ? 'webm' : 'mp4';
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(item.blob);
-        a.download = `HomeCam_Clip_${id}.${ext}`;
-        a.click();
-      };
-    }
-
-    function deleteSavedClip(id) {
-      const tx = db.transaction(['clips'], 'readwrite');
-      tx.objectStore('clips').delete(id);
-      tx.oncomplete = () => {
-        renderPlaybackList();
-        refreshPlaybackCount();
-      };
-    }
-  </script>
-</body>
-</html>
+      const tx = db.transaction('clips', 'readonly');
+      tx.objectStore('clips').getAll().onsuccess = e => {
+        const items = e.target.result.reverse();
+        document.getElementById('clipCount').textContent
