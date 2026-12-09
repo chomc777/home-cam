@@ -25,6 +25,7 @@
     .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--success); color: #000; font-weight: 700; }
     main { flex: 1; padding: 16px; max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .flex-col { display: flex; flex-direction: column; gap: 12px; }
     .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .tab-btn { padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: #14171d; color: var(--muted); font-weight: 600; cursor: pointer; font-size: 0.95rem; }
     .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
@@ -32,7 +33,8 @@
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .col { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 130px; }
     label { font-size: 0.8rem; color: var(--muted); }
-    select, input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: #12151b; color: var(--text); font-size: 0.9rem; }
+    select, input[type="text"], input[type="password"], input:not([type]) { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: #12151b; color: var(--text); font-size: 0.9rem; }
+    input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
     button { padding: 10px 14px; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; font-size: 0.88rem; transition: opacity 0.15s; }
     button:active { opacity: 0.8; }
     .btn-primary { background: var(--primary); color: #fff; }
@@ -48,7 +50,7 @@
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
     .dot.warn { background: #f59e0b; }
     .dot.err { background: var(--danger); }
-    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; margin-top: 10px; }
+    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; margin-top: 4px; }
     #oledOverlay { position: fixed; inset: 0; background: #000; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #333; user-select: none; }
     #torchOverlay { position: fixed; inset: 0; background: #fff; z-index: 9998; pointer-events: none; opacity: 0; transition: opacity 0.2s; }
     .clip-item { display: flex; justify-content: space-between; align-items: center; padding: 8px; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
@@ -61,7 +63,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v2.8 NO-CARD</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v2.9 CF-READY</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -69,12 +71,12 @@
   </header>
 
   <main>
-    <section id="turnSettingsSection" class="card hidden" style="display:flex; flex-direction:column; gap:10px; border-color:#f97316;">
+    <section id="turnSettingsSection" class="card flex-col hidden" style="border-color:#f97316;">
       <div class="row" style="justify-content:space-between;">
-        <strong style="font-size:0.92rem;">🔒 개인 Cloudflare TURN 키 (선택 사항)</strong>
+        <strong style="font-size:0.92rem;">🔒 개인 Cloudflare TURN 키 설정</strong>
         <button class="btn-secondary" style="padding:3px 8px; font-size:0.75rem;" onclick="toggleSection('turnSettingsSection')">닫기</button>
       </div>
-      <p style="font-size:0.78rem; color:var(--muted);">기본 무료 릴레이 서버가 내장되어 있어 입력하지 않아도 바로 작동합니다.</p>
+      <p style="font-size:0.78rem; color:var(--muted);">Cloudflare Realtime TURN 키를 등록하면 방화벽·통신사 NAT 환경에서도 안정적으로 릴레이 연결됩니다.</p>
       <div class="row">
         <div class="col">
           <label>Cloudflare TURN Key ID</label>
@@ -85,6 +87,10 @@
           <input id="inputCfToken" type="password" placeholder="API Token 붙여넣기" />
         </div>
       </div>
+      <label class="row" style="cursor:pointer; font-size:0.8rem; color:#fbbf24;">
+        <input type="checkbox" id="chkForceRelay" />
+        <span>TURN 강제 경유 테스트 (Relay Only — 방화벽 릴레이 검증용)</span>
+      </label>
       <div class="row" style="justify-content:flex-end;">
         <button class="btn-danger" style="padding:7px 12px; font-size:0.8rem;" onclick="clearTurnKeys()">키 삭제</button>
         <button class="btn-success" style="padding:7px 14px; font-size:0.8rem;" onclick="saveTurnKeys()">저장 및 재연결</button>
@@ -100,12 +106,12 @@
       <div><span id="statusDot" class="dot warn"></span><span id="statusText">초기화 중...</span></div>
       <div style="display:flex; align-items:center; gap:6px;">
         <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">대기</span>
-        <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer()">↻ 재접속</button>
+        <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer(false)">↻ 재접속</button>
       </div>
     </div>
 
     <!-- 카메라 모드 -->
-    <section id="camSection" class="card" style="display:flex; flex-direction:column; gap:12px;">
+    <section id="camSection" class="card flex-col">
       <div class="row">
         <div class="col">
           <label>해상도</label>
@@ -128,10 +134,11 @@
 
       <div class="row">
         <div class="col">
-          <label>내 카메라 ID (뷰어에 입력)</label>
+          <label>내 카메라 ID (자동 기억됨)</label>
           <input id="myCamId" readonly value="발급 중..." />
         </div>
         <div style="display:flex; gap:6px; align-self:flex-end;">
+          <button class="btn-secondary" onclick="initPeer(true)" title="새 카메라 ID 발급">🔄 새 ID</button>
           <button class="btn-secondary" onclick="copyShareLink()">🔗 뷰어 링크 복사</button>
         </div>
       </div>
@@ -149,7 +156,7 @@
     </section>
 
     <!-- 뷰어 모드 -->
-    <section id="viewSection" class="card hidden" style="display:flex; flex-direction:column; gap:12px;">
+    <section id="viewSection" class="card flex-col hidden">
       <div class="row">
         <div class="col">
           <label>접속할 카메라 ID</label>
@@ -200,13 +207,15 @@
     let currentDeviceIndex = 0;
     let wakeLock = null;
     let initTimer = null;
+    let renderLoopStarted = false;
 
     let aiEnabled = false;
     let nightEnabled = false;
     let cocoModel = null;
     let mediaRecorder = null;
     let recordedChunks = [];
-    let isRecording = false;
+    let recMode = null; // 'manual' | 'auto' | null
+    let autoRecTimeout = null;
     let autoRecCooldown = false;
     let torchOn = false;
 
@@ -225,50 +234,57 @@
     function loadTurnInputs() {
       document.getElementById('inputCfKeyId').value = localStorage.getItem('cf_turn_key_id') || '';
       document.getElementById('inputCfToken').value = localStorage.getItem('cf_turn_api_token') || '';
+      document.getElementById('chkForceRelay').checked = localStorage.getItem('cf_force_relay') === '1';
     }
 
     function saveTurnKeys() {
       const keyId = document.getElementById('inputCfKeyId').value.trim();
       const token = document.getElementById('inputCfToken').value.trim();
-      if (!keyId || !token) return alert('Key ID와 API Token을 모두 입력하세요.');
-      localStorage.setItem('cf_turn_key_id', keyId);
-      localStorage.setItem('cf_turn_api_token', token);
+      const forceRelay = document.getElementById('chkForceRelay').checked;
+
+      if ((keyId && !token) || (!keyId && token)) {
+        return alert('Key ID와 API Token을 모두 입력하거나 둘 다 비워주세요.');
+      }
+
+      if (keyId && token) {
+        localStorage.setItem('cf_turn_key_id', keyId);
+        localStorage.setItem('cf_turn_api_token', token);
+      } else {
+        localStorage.removeItem('cf_turn_key_id');
+        localStorage.removeItem('cf_turn_api_token');
+      }
+      localStorage.setItem('cf_force_relay', forceRelay ? '1' : '0');
+
       document.getElementById('turnSettingsSection').classList.add('hidden');
-      initPeer();
+      initPeer(false);
     }
 
     function clearTurnKeys() {
       localStorage.removeItem('cf_turn_key_id');
       localStorage.removeItem('cf_turn_api_token');
+      localStorage.removeItem('cf_force_relay');
       loadTurnInputs();
-      alert('저장된 개인 TURN 키가 삭제되었습니다.');
-      initPeer();
+      alert('저장된 개인 TURN 키 및 강제 릴레이 설정이 초기화되었습니다.');
+      initPeer(false);
+    }
+
+    function normalizeIceServers(raw) {
+      if (!raw) return [];
+      return Array.isArray(raw) ? raw : [raw];
     }
 
     async function fetchIceServers() {
-      // 카드 등록 없이 바로 동작하는 기본 STUN + 다중 무료 TURN 릴레이 서버
       const builtInServers = [
         { urls: 'stun:stun.cloudflare.com:3478' },
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun.relay.metered.ca:80' },
         {
           urls: 'turn:global.relay.metered.ca:80',
           username: 'e8dd65b92f62d3e365b807c9',
           credential: 'uWdWNmkhvyqTEAcO'
         },
         {
-          urls: 'turn:global.relay.metered.ca:80?transport=tcp',
-          username: 'e8dd65b92f62d3e365b807c9',
-          credential: 'uWdWNmkhvyqTEAcO'
-        },
-        {
-          urls: 'turn:global.relay.metered.ca:443',
-          username: 'e8dd65b92f62d3e365b807c9',
-          credential: 'uWdWNmkhvyqTEAcO'
-        },
-        {
-          urls: 'turns:global.relay.metered.ca:443?transport=tcp',
+          urls: 'turn:global.relay.metered.ca:443?transport=tcp',
           username: 'e8dd65b92f62d3e365b807c9',
           credential: 'uWdWNmkhvyqTEAcO'
         }
@@ -276,14 +292,15 @@
 
       const keyId = localStorage.getItem('cf_turn_key_id');
       const token = localStorage.getItem('cf_turn_api_token');
+      const forceRelay = localStorage.getItem('cf_force_relay') === '1';
 
       if (!keyId || !token) {
-        document.getElementById('netInfo').textContent = '무료 릴레이 활성';
+        document.getElementById('netInfo').textContent = forceRelay ? '무료 릴레이(강제)' : '무료 릴레이 활성';
         return builtInServers;
       }
 
       try {
-        const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/generate-ice-servers`, {
+        const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`, {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${token}`,
@@ -293,14 +310,17 @@
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
-        if (data && data.iceServers) {
-          document.getElementById('netInfo').textContent = 'CF 전용 TURN 활성';
-          return [...data.iceServers, ...builtInServers];
+        const cfServers = normalizeIceServers(data && data.iceServers);
+        if (cfServers.length > 0) {
+          document.getElementById('netInfo').textContent = forceRelay ? 'CF TURN(강제릴레이)' : 'CF 전용 TURN 활성';
+          return forceRelay ? cfServers : [...cfServers, ...builtInServers];
         }
       } catch (e) {
         console.warn('CF TURN 발급 실패, 기본 무료 릴레이 사용:', e);
+        setStatus('CF TURN 키 인증 실패 - 기본 릴레이로 전환됨', 'warn');
       }
-      document.getElementById('netInfo').textContent = '무료 릴레이 활성';
+
+      document.getElementById('netInfo').textContent = '무료 릴레이(폴백)';
       return builtInServers;
     }
 
@@ -308,19 +328,29 @@
       if (!pc) return;
       pc.oniceconnectionstatechange = () => {
         const s = pc.iceConnectionState;
-        document.getElementById('netInfo').textContent = 'P2P: ' + s;
+        const prefix = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY: ' : 'P2P: ';
+        document.getElementById('netInfo').textContent = prefix + s;
         if (s === 'connected' || s === 'completed') {
           setStatus('실시간 영상 연결 완료!', 'ok');
         } else if (s === 'failed' || s === 'disconnected') {
-          setStatus('연결 끊김 (' + s + ') - 방화벽/망 확인', 'err');
+          setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
         }
       };
     }
 
-    async function initPeer() {
+    function getOrCreateCamId(forceNew = false) {
+      let id = localStorage.getItem('homecam_saved_id');
+      if (forceNew || !id || !id.startsWith('cam-')) {
+        id = 'cam-' + Math.random().toString(36).substring(2, 7);
+        localStorage.setItem('homecam_saved_id', id);
+      }
+      return id;
+    }
+
+    async function initPeer(forceNewId = false) {
       if (typeof Peer === 'undefined') {
         setStatus('라이브러리 로딩 중...', 'err');
-        setTimeout(initPeer, 1000);
+        setTimeout(() => initPeer(forceNewId), 1000);
         return;
       }
 
@@ -330,29 +360,40 @@
       clearTimeout(initTimer);
 
       const iceServers = await fetchIceServers();
-      const id = 'cam-' + Math.random().toString(36).substring(2, 7);
+      const forceRelay = localStorage.getItem('cf_force_relay') === '1';
+      const isViewMode = !document.getElementById('viewSection').classList.contains('hidden');
+      const id = isViewMode
+        ? 'view-' + Math.random().toString(36).substring(2, 7)
+        : getOrCreateCamId(forceNewId);
+
       setStatus('시그널링 서버 접속 중...', 'warn');
-      document.getElementById('myCamId').value = '발급 중...';
+      if (!isViewMode) document.getElementById('myCamId').value = '발급 중...';
 
       initTimer = setTimeout(() => {
         if (!peer || !peer.open) {
           setStatus('응답 지연 - 자동 재연결 중...', 'warn');
-          initPeer();
+          initPeer(false);
         }
       }, 8000);
 
       peer = new Peer(id, {
         debug: 1,
         pingInterval: 5000,
-        config: { iceServers, iceCandidatePoolSize: 10 }
+        config: {
+          iceServers,
+          iceTransportPolicy: forceRelay ? 'relay' : 'all',
+          iceCandidatePoolSize: 10
+        }
       });
 
       peer.on('open', (assignedId) => {
         clearTimeout(initTimer);
-        document.getElementById('myCamId').value = assignedId;
+        if (!isViewMode) {
+          document.getElementById('myCamId').value = assignedId;
+        }
         setStatus('준비 완료 (ID: ' + assignedId + ')', 'ok');
 
-        if (paramCamId && !document.getElementById('viewSection').classList.contains('hidden')) {
+        if (paramCamId && isViewMode) {
           connectToCamera();
         }
       });
@@ -398,6 +439,11 @@
 
       peer.on('error', (err) => {
         clearTimeout(initTimer);
+        if (err.type === 'unavailable-id') {
+          setStatus('기존 ID 사용 중 - 새 ID로 재발급합니다...', 'warn');
+          initPeer(true);
+          return;
+        }
         setStatus('오류 (' + err.type + ') - ID 확인 후 재접속', 'err');
       });
     }
@@ -408,6 +454,17 @@
       document.getElementById('tabView').classList.toggle('active', !isCam);
       document.getElementById('camSection').classList.toggle('hidden', !isCam);
       document.getElementById('viewSection').classList.toggle('hidden', isCam);
+      initPeer(false);
+    }
+
+    async function refreshVideoDevices(activeStream = null) {
+      const allDevices = await navigator.mediaDevices.enumerateDevices();
+      videoDevices = allDevices.filter(d => d.kind === 'videoinput' && d.deviceId);
+      if (activeStream && videoDevices.length > 0) {
+        const activeId = activeStream.getVideoTracks()[0]?.getSettings()?.deviceId;
+        const foundIdx = videoDevices.findIndex(d => d.deviceId === activeId);
+        if (foundIdx >= 0) currentDeviceIndex = foundIdx;
+      }
     }
 
     async function startCamera(useDeviceId = null) {
@@ -420,14 +477,7 @@
           : { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } };
 
         const newStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
-
-        if (videoDevices.length === 0) {
-          const allDevices = await navigator.mediaDevices.enumerateDevices();
-          videoDevices = allDevices.filter(d => d.kind === 'videoinput');
-          const activeId = newStream.getVideoTracks()[0].getSettings().deviceId;
-          const foundIdx = videoDevices.findIndex(d => d.deviceId === activeId);
-          if (foundIdx >= 0) currentDeviceIndex = foundIdx;
-        }
+        await refreshVideoDevices(newStream);
 
         if (localStream) localStream.getTracks().forEach(t => t.stop());
         localStream = newStream;
@@ -453,10 +503,7 @@
     }
 
     async function switchCameraDevice() {
-      if (videoDevices.length <= 1) {
-        const all = await navigator.mediaDevices.enumerateDevices();
-        videoDevices = all.filter(d => d.kind === 'videoinput');
-      }
+      await refreshVideoDevices(localStream);
       if (videoDevices.length > 1) {
         currentDeviceIndex = (currentDeviceIndex + 1) % videoDevices.length;
         await startCamera(videoDevices[currentDeviceIndex].deviceId);
@@ -488,7 +535,10 @@
       videoEl.muted = true;
       videoEl.play().then(() => {
         setStatus('실시간 고화질 영상 수신 중!', 'ok');
-        startRenderLoop();
+        if (!renderLoopStarted) {
+          renderLoopStarted = true;
+          startRenderLoop();
+        }
       }).catch(() => {
         setStatus('영상 재생 대기 - 화면을 클릭하세요', 'warn');
       });
@@ -498,6 +548,20 @@
       const videoEl = document.getElementById('remoteVideo');
       videoEl.muted = false;
       videoEl.play().catch(() => {});
+    }
+
+    function createSilentAudioStream() {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const dst = ctx.createMediaStreamDestination();
+      oscillator.connect(gain);
+      gain.connect(dst);
+      oscillator.start();
+      return dst.stream;
     }
 
     async function connectToCamera() {
@@ -524,8 +588,7 @@
         outgoingStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         outgoingStream.getAudioTracks().forEach(t => t.enabled = false);
       } catch (e) {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        outgoingStream = ctx.createMediaStreamDestination().stream;
+        outgoingStream = createSilentAudioStream();
       }
 
       const call = peer.call(targetId, outgoingStream);
@@ -623,7 +686,7 @@
                 ctx.font = 'bold 16px sans-serif';
                 ctx.fillText(`${p.class} ${Math.round(p.score * 100)}%`, p.bbox[0], Math.max(18, p.bbox[1] - 6));
 
-                if ((p.class === 'cat' || p.class === 'person') && !isRecording && !autoRecCooldown) {
+                if ((p.class === 'cat' || p.class === 'person') && !recMode && !autoRecCooldown) {
                   triggerAutoClip(p.class);
                 }
               }
@@ -635,41 +698,75 @@
       requestAnimationFrame(frame);
     }
 
-    function toggleRecord() {
-      if (isRecording) {
-        mediaRecorder.stop();
-        isRecording = false;
-        document.getElementById('btnRec').classList.remove('btn-active');
-        document.getElementById('btnRec').textContent = '⏺️ 수동 녹화';
+    function updateRecButtonUI() {
+      const btn = document.getElementById('btnRec');
+      if (recMode === 'manual') {
+        btn.classList.add('btn-active');
+        btn.textContent = '⏹️ 녹화 중지';
+      } else if (recMode === 'auto') {
+        btn.classList.add('btn-active');
+        btn.textContent = '🤖 자동 녹화중';
       } else {
-        startRecording('수동 녹화');
-        document.getElementById('btnRec').classList.add('btn-active');
-        document.getElementById('btnRec').textContent = '⏹️ 녹화 중지';
+        btn.classList.remove('btn-active');
+        btn.textContent = '⏺️ 수동 녹화';
+      }
+    }
+
+    function stopRecording() {
+      clearTimeout(autoRecTimeout);
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+      recMode = null;
+      updateRecButtonUI();
+    }
+
+    function toggleRecord() {
+      if (recMode) {
+        stopRecording();
+      } else {
+        startRecording('수동 녹화', 'manual');
       }
     }
 
     function triggerAutoClip(label) {
       autoRecCooldown = true;
-      startRecording(`AI 감지 (${label})`);
-      setTimeout(() => {
-        if (isRecording && mediaRecorder) {
-          mediaRecorder.stop();
-          isRecording = false;
-        }
+      startRecording(`AI 감지 (${label})`, 'auto');
+      autoRecTimeout = setTimeout(() => {
+        if (recMode === 'auto') stopRecording();
       }, 10000);
       setTimeout(() => autoRecCooldown = false, 25000);
     }
 
-    function startRecording(label) {
+    function getSupportedMimeType() {
+      const candidates = [
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp8',
+        'video/webm',
+        'video/mp4'
+      ];
+      return candidates.find(type => MediaRecorder.isTypeSupported(type)) || '';
+    }
+
+    function startRecording(label, mode) {
       const stream = document.getElementById('remoteVideo').srcObject;
       if (!stream) return alert('수신 중인 영상이 없습니다.');
       recordedChunks = [];
-      const mimeType = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
-      mediaRecorder = new MediaRecorder(stream, { mimeType });
-      mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
-      mediaRecorder.onstop = () => saveClipToDB(new Blob(recordedChunks, { type: mimeType }), label);
-      mediaRecorder.start();
-      isRecording = true;
+      const mimeType = getSupportedMimeType();
+      try {
+        mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      } catch (e) {
+        return alert('이 브라우저는 녹화를 지원하지 않습니다: ' + e.message);
+      }
+      mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+      mediaRecorder.onstop = () => {
+        if (recordedChunks.length > 0) {
+          saveClipToDB(new Blob(recordedChunks, { type: mimeType || 'video/webm' }), label);
+        }
+      };
+      mediaRecorder.start(500);
+      recMode = mode;
+      updateRecButtonUI();
     }
 
     function takeSnapshot() {
@@ -733,12 +830,13 @@
       };
     }
 
-    if (paramCamId) {
-      switchMode('view');
-      document.getElementById('targetCamId').value = paramCamId;
-    }
     loadTurnInputs();
-    initPeer();
+    if (paramCamId) {
+      document.getElementById('targetCamId').value = paramCamId;
+      switchMode('view');
+    } else {
+      initPeer(false);
+    }
   </script>
 </body>
 </html>
