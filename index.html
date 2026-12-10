@@ -49,7 +49,7 @@
     .video-wrap.zoomed video { width: auto; height: auto; min-width: 100%; max-width: none; }
     video { width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform 0.25s ease; }
     canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: transform 0.25s ease; }
-    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.75); padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; color: #10b981; pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
+    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.78); padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; color: #10b981; pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
     .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
@@ -68,7 +68,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.8 HW-H264</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.9 ZERO-DROP</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -122,7 +122,7 @@
           <label>해상도</label>
           <select id="resSelect" onchange="restartCameraStream()">
             <option value="1280x720" selected>720p HD (권장)</option>
-            <option value="1920x1080">1080p FHD (고화질)</option>
+            <option value="1920x1080">1080p FHD (초고화질)</option>
             <option value="854x480">480p (초절전)</option>
           </select>
         </div>
@@ -136,9 +136,9 @@
         <div class="col">
           <label>목표 프레임</label>
           <select id="fpsSelect" onchange="restartCameraStream()">
+            <option value="24" selected>24 fps (표준 고정)</option>
+            <option value="30">30 fps (부드러움 고정)</option>
             <option value="15">15 fps (절전)</option>
-            <option value="24" selected>24 fps (표준 권장)</option>
-            <option value="30">30 fps (부드러움)</option>
           </select>
         </div>
       </div>
@@ -175,8 +175,9 @@
           <label>접속할 카메라 ID</label>
           <input id="targetCamId" placeholder="예: cam-abc12" />
         </div>
-        <div style="align-self:flex-end;">
+        <div style="display:flex; gap:6px; align-self:flex-end;">
           <button class="btn-primary" onclick="connectToCamera()">🔌 연결하기</button>
+          <button id="btnDisconnectView" class="btn-danger" onclick="disconnectViewer()" disabled>✖ 끊기</button>
         </div>
       </div>
 
@@ -363,19 +364,37 @@
       return builtInServers;
     }
 
-    function optimizeSdpForHardwareH264(sdp, maxKbps = 4500) {
+    // H.264 High Profile(6400xx) 최우선 + 최소/시작 비트레이트 하한선 상향
+    function optimizeSdpForZeroDropH264(sdp, maxKbps = 8000, minKbps = 2500) {
       if (!sdp) return sdp;
       let lines = sdp.split('\r\n');
-      let h264Payloads = [];
-      let rtxForH264 = [];
+      let h264High = [];
+      let h264Other = [];
+      let rtxMap = {};
 
       for (const line of lines) {
         const m = line.match(/^a=rtpmap:(\d+)\s+H264\//i);
-        if (m) h264Payloads.push(m[1]);
+        if (m) h264Other.push(m[1]);
       }
       for (const line of lines) {
-        const m = line.match(/^a=fmtp:(\d+)\s+apt=(\d+)/i);
-        if (m && h264Payloads.includes(m[2])) rtxForH264.push(m[1]);
+        const m = line.match(/^a=fmtp:(\d+)\s+(.+)/i);
+        if (m) {
+          const pt = m[1];
+          const params = m[2];
+          const aptMatch = params.match(/apt=(\d+)/i);
+          if (aptMatch) {
+            rtxMap[aptMatch[1]] = pt;
+          } else if (h264Other.includes(pt) && /profile-level-id=6400/i.test(params)) {
+            h264High.push(pt);
+          }
+        }
+      }
+
+      const h264Ordered = [...h264High, ...h264Other.filter(p => !h264High.includes(p))];
+      const prioritizedWithRtx = [];
+      for (const pt of h264Ordered) {
+        prioritizedWithRtx.push(pt);
+        if (rtxMap[pt]) prioritizedWithRtx.push(rtxMap[pt]);
       }
 
       let out = [];
@@ -384,13 +403,12 @@
         let line = lines[i];
         if (line.startsWith('m=video')) {
           inVideo = true;
-          if (h264Payloads.length > 0) {
+          if (prioritizedWithRtx.length > 0) {
             const parts = line.split(' ');
             const header = parts.slice(0, 3);
             const payloads = parts.slice(3);
-            const prioritized = [...h264Payloads, ...rtxForH264];
-            const rest = payloads.filter(p => !prioritized.includes(p));
-            line = [...header, ...prioritized, ...rest].join(' ');
+            const rest = payloads.filter(p => !prioritizedWithRtx.includes(p));
+            line = [...header, ...prioritizedWithRtx, ...rest].join(' ');
           }
           out.push(line);
           continue;
@@ -398,18 +416,22 @@
         if (line.startsWith('m=') && !line.startsWith('m=video')) {
           inVideo = false;
         }
-        if (inVideo && line.startsWith('b=AS:')) {
+        if (inVideo && (line.startsWith('b=AS:') || line.startsWith('b=TIAS:'))) {
           continue;
         }
         if (inVideo && line.startsWith('c=IN')) {
           out.push(line);
           out.push(`b=AS:${maxKbps}`);
+          out.push(`b=TIAS:${maxKbps * 1000}`);
           continue;
         }
         if (inVideo && line.startsWith('a=fmtp:')) {
-          const params = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=1200;x-google-start-bitrate=2500`;
-          if (!line.includes('x-google-max-bitrate')) {
-            line = line + (line.endsWith(' ') ? '' : ';') + params;
+          const ptMatch = line.match(/^a=fmtp:(\d+)\s+/);
+          if (ptMatch && h264Ordered.includes(ptMatch[1])) {
+            const bitParams = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${Math.max(minKbps, Math.round(maxKbps * 0.65))}`;
+            if (!line.includes('x-google-max-bitrate')) {
+              line = line + (line.endsWith(';') ? '' : ';') + bitParams;
+            }
           }
         }
         out.push(line);
@@ -417,12 +439,17 @@
       return out.join('\r\n');
     }
 
-    async function enforceLockedSender(pc) {
+    async function enforceZeroDropSender(pc) {
       if (!pc) return;
       try {
         const resVal = document.getElementById('resSelect')?.value || '1280x720';
         const fpsVal = Number(document.getElementById('fpsSelect')?.value || 24);
-        const targetBitrate = resVal.startsWith('1920') ? 5000000 : (resVal.startsWith('1280') ? 3500000 : 1200000);
+        const is1080 = resVal.startsWith('1920');
+        const is480 = resVal.startsWith('854');
+
+        const maxBitrate = is1080 ? 10000000 : (is480 ? 2000000 : 6000000);
+        const minBitrate = is1080 ? 4500000 : (is480 ? 800000 : 2500000);
+
         const senders = pc.getSenders();
         for (const sender of senders) {
           if (sender.track && sender.track.kind === 'video') {
@@ -430,22 +457,31 @@
             if (!params.encodings || params.encodings.length === 0) {
               params.encodings = [{}];
             }
-            params.encodings[0].maxBitrate = targetBitrate;
+            params.encodings[0].maxBitrate = maxBitrate;
+            params.encodings[0].minBitrate = minBitrate;
             params.encodings[0].maxFramerate = fpsVal;
             params.encodings[0].scaleResolutionDownBy = 1.0;
-            params.degradationPreference = 'balanced';
+            params.encodings[0].networkPriority = 'high';
+            params.encodings[0].priority = 'high';
+            // 해상도 축소 원천 차단 + 높은 최소 비트레이트로 화질(QP) 및 프레임 동시 사수
+            params.degradationPreference = 'maintain-resolution';
             await sender.setParameters(params);
           }
         }
       } catch (e) {
-        console.warn('Sender lock skipped:', e);
+        console.warn('Zero-drop lock skipped:', e);
       }
     }
 
     function startSenderLockLoop(pc) {
       clearInterval(senderLockTimer);
       clearInterval(camStatsTimer);
-      enforceLockedSender(pc);
+
+      // 연결 직후 3단 부스트로 초기 저화질 구간 제거
+      enforceZeroDropSender(pc);
+      setTimeout(() => enforceZeroDropSender(pc), 300);
+      setTimeout(() => enforceZeroDropSender(pc), 1200);
+      setTimeout(() => enforceZeroDropSender(pc), 2500);
 
       let lastBytes = 0;
       let lastFrames = 0;
@@ -453,9 +489,9 @@
 
       senderLockTimer = setInterval(() => {
         if (pc && (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed')) {
-          enforceLockedSender(pc);
+          enforceZeroDropSender(pc);
         }
-      }, 2000);
+      }, 1500);
 
       camStatsTimer = setInterval(async () => {
         if (!pc || (pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed')) return;
@@ -613,7 +649,7 @@
         }
 
         call.answer(localStream, {
-          sdpTransform: (sdp) => optimizeSdpForHardwareH264(sdp, 4500)
+          sdpTransform: (sdp) => optimizeSdpForZeroDropH264(sdp, 8000, 2500)
         });
         currentCall = call;
         monitorIceState(call.peerConnection);
@@ -624,7 +660,7 @@
           audioEl.srcObject = viewerAudioStream;
           audioEl.play().catch(() => {});
         });
-        setStatus('뷰어 실시간 영상 송출 중!', 'ok');
+        setStatus('뷰어 실시간 초고화질 송출 중!', 'ok');
       });
 
       peer.on('connection', (conn) => {
@@ -683,9 +719,9 @@
 
         const videoConstraints = {
           facingMode: { ideal: currentFacing },
-          width: { ideal: w },
-          height: { ideal: h },
-          frameRate: { ideal: fps }
+          width: { ideal: w, min: Math.min(w, 640) },
+          height: { ideal: h, min: Math.min(h, 480) },
+          frameRate: { ideal: fps, min: Math.min(fps, 15) }
         };
 
         const mediaReq = existingAudioTracks.length > 0
@@ -705,7 +741,7 @@
 
         const vTrack = localStream.getVideoTracks()[0];
         if (vTrack && 'contentHint' in vTrack) {
-          vTrack.contentHint = 'motion';
+          vTrack.contentHint = 'detail';
         }
         const s = vTrack ? vTrack.getSettings() : {};
         const facingLabel = currentFacing === 'user' ? '전면' : '후면';
@@ -716,7 +752,7 @@
           const sender = currentCall.peerConnection.getSenders().find(sd => sd.track && sd.track.kind === 'video');
           if (sender && vTrack) {
             await sender.replaceTrack(vTrack);
-            await enforceLockedSender(currentCall.peerConnection);
+            await enforceZeroDropSender(currentCall.peerConnection);
           }
         }
 
@@ -900,6 +936,7 @@
       const videoEl = document.getElementById('remoteVideo');
       videoEl.srcObject = remoteStream;
       videoEl.muted = true;
+      document.getElementById('btnDisconnectView').disabled = false;
       startRemoteStatsMonitor(videoEl, remoteStream);
 
       remoteStream.onaddtrack = () => {
@@ -908,7 +945,7 @@
       };
 
       videoEl.play().then(() => {
-        setStatus('실시간 영상 수신 중!', 'ok');
+        setStatus('실시간 초고화질 영상 수신 중!', 'ok');
         if (!renderLoopStarted) {
           renderLoopStarted = true;
           startRenderLoop();
@@ -916,6 +953,24 @@
       }).catch(() => {
         setStatus('영상 재생 대기 - 화면을 클릭하세요', 'warn');
       });
+    }
+
+    function disconnectViewer() {
+      clearInterval(statsTimer);
+      if (currentCall) {
+        try { currentCall.close(); } catch (e) {}
+        currentCall = null;
+      }
+      if (dataConn) {
+        try { dataConn.close(); } catch (e) {}
+        dataConn = null;
+      }
+      const videoEl = document.getElementById('remoteVideo');
+      videoEl.pause();
+      videoEl.srcObject = null;
+      document.getElementById('btnDisconnectView').disabled = true;
+      document.getElementById('viewHud').textContent = '연결 종료됨';
+      setStatus('카메라 연결을 종료했습니다.', 'warn');
     }
 
     function unmuteRemoteVideo() {
@@ -983,14 +1038,17 @@
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
       const call = peer.call(targetId, outgoingStream, {
-        sdpTransform: (sdp) => optimizeSdpForHardwareH264(sdp, 4500)
+        sdpTransform: (sdp) => optimizeSdpForZeroDropH264(sdp, 8000, 2500)
       });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
       monitorIceState(call.peerConnection);
 
       call.on('stream', (remoteStream) => attachRemoteVideo(remoteStream));
-      call.on('close', () => setStatus('연결이 종료되었습니다.', 'err'));
+      call.on('close', () => {
+        document.getElementById('btnDisconnectView').disabled = true;
+        setStatus('연결이 종료되었습니다.', 'err');
+      });
       call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
     }
 
