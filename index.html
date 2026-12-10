@@ -37,6 +37,7 @@
     input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
     button { padding: 10px 12px; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; font-size: 0.86rem; transition: opacity 0.15s; }
     button:active { opacity: 0.8; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-success { background: var(--success); color: #fff; }
     .btn-danger { background: var(--danger); color: #fff; }
@@ -67,7 +68,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.7 HW-H264</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.8 HW-H264</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -160,6 +161,7 @@
 
       <div class="controls-grid">
         <button id="btnStartCam" class="btn-primary" onclick="startCamera()">▶ 송출 시작</button>
+        <button id="btnStopCam" class="btn-danger" onclick="stopCamera()" disabled>⏹️ 송출 중지</button>
         <button id="btnCamFacing" class="btn-secondary" onclick="switchCameraDevice()">🔄 카메라: 후면</button>
         <button class="btn-secondary" onclick="toggleOled(true)">🌙 절전 화면 끄기</button>
       </div>
@@ -220,6 +222,7 @@
     let localStream = null;
     let currentFacing = 'environment';
     let isSwitchingCam = false;
+    let isCameraStoppedByUser = false;
     let wakeLock = null;
     let initTimer = null;
     let renderLoopStarted = false;
@@ -251,6 +254,20 @@
 
     function toggleSection(id) {
       document.getElementById(id).classList.toggle('hidden');
+    }
+
+    function updateCamButtons(isBroadcasting) {
+      const btnStart = document.getElementById('btnStartCam');
+      const btnStop = document.getElementById('btnStopCam');
+      if (isBroadcasting) {
+        btnStart.textContent = '● 송출 중';
+        btnStart.className = 'btn-success';
+        btnStop.disabled = false;
+      } else {
+        btnStart.textContent = '▶ 송출 시작';
+        btnStart.className = 'btn-primary';
+        btnStop.disabled = true;
+      }
     }
 
     function loadTurnInputs() {
@@ -346,7 +363,6 @@
       return builtInServers;
     }
 
-    // SDP 협상 단계에서 하드웨어 H.264 코덱을 최우선 순위로 재배치 + 비트레이트 상한 확장
     function optimizeSdpForHardwareH264(sdp, maxKbps = 4500) {
       if (!sdp) return sdp;
       let lines = sdp.split('\r\n');
@@ -417,7 +433,6 @@
             params.encodings[0].maxBitrate = targetBitrate;
             params.encodings[0].maxFramerate = fpsVal;
             params.encodings[0].scaleResolutionDownBy = 1.0;
-            // 움직임이 생겨도 프레임과 해상도를 함께 방어하도록 balanced + 충분한 비트레이트 조합
             params.degradationPreference = 'balanced';
             await sender.setParameters(params);
           }
@@ -442,7 +457,6 @@
         }
       }, 2000);
 
-      // 송출 측(카메라) HUD에도 실제 인코더 코덱(H264/VP8) 및 제한 사유(CPU/BW) 실시간 표시
       camStatsTimer = setInterval(async () => {
         if (!pc || (pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed')) return;
         try {
@@ -508,7 +522,9 @@
           if (s === 'failed' || s === 'disconnected') {
             clearInterval(senderLockTimer);
             clearInterval(camStatsTimer);
-            setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
+            if (!isCameraStoppedByUser) {
+              setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
+            }
           }
         }
       };
@@ -577,6 +593,10 @@
       });
 
       peer.on('call', async (call) => {
+        if (isCameraStoppedByUser) {
+          try { call.close(); } catch (e) {}
+          return;
+        }
         setStatus('뷰어 연결 요청 수신됨...', 'warn');
         if (currentCall) {
           try { currentCall.close(); } catch (e) {}
@@ -648,6 +668,7 @@
     async function startCamera() {
       if (isSwitchingCam) return;
       isSwitchingCam = true;
+      isCameraStoppedByUser = false;
       try {
         const [rawW, rawH] = document.getElementById('resSelect').value.split('x').map(Number);
         const isPortrait = document.getElementById('orientSelect').value === 'portrait';
@@ -704,19 +725,55 @@
           navigator.wakeLock.request('screen').then(wl => wakeLock = wl).catch(() => {});
         }
 
-        document.getElementById('btnStartCam').textContent = '● 송출 중';
-        document.getElementById('btnStartCam').className = 'btn-success';
+        updateCamButtons(true);
         setStatus(`카메라 송출 중 (${facingLabel} / ID: ${peer?.id || ''})`, 'ok');
       } catch (e) {
+        updateCamButtons(false);
         setStatus('카메라 전환/실행 오류: ' + e.message, 'err');
       } finally {
         isSwitchingCam = false;
       }
     }
 
+    function stopCamera() {
+      isCameraStoppedByUser = true;
+      clearInterval(senderLockTimer);
+      clearInterval(camStatsTimer);
+
+      if (currentCall) {
+        try { currentCall.close(); } catch (e) {}
+        currentCall = null;
+      }
+
+      if (localStream) {
+        localStream.getTracks().forEach(track => {
+          try { track.stop(); } catch (e) {}
+        });
+        localStream = null;
+      }
+
+      const localVideo = document.getElementById('localVideo');
+      localVideo.pause();
+      localVideo.srcObject = null;
+
+      if (wakeLock) {
+        try { wakeLock.release(); } catch (e) {}
+        wakeLock = null;
+      }
+
+      document.getElementById('camHud').textContent = '⏹️ 송출 중지됨 (카메라 꺼짐)';
+      updateCamButtons(false);
+      setStatus('송출 중지됨 - 다시 켜려면 [▶ 송출 시작]을 누르세요', 'warn');
+    }
+
     async function switchCameraDevice() {
       currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
-      await startCamera();
+      if (localStream) {
+        await startCamera();
+      } else {
+        const facingLabel = currentFacing === 'user' ? '전면' : '후면';
+        document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
+      }
     }
 
     function restartCameraStream() {
