@@ -70,7 +70,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.2 STABLE-FIX</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.3 TRUE-UDP</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -254,7 +254,9 @@
     let peer = null;
     let currentCall = null;
     let dataConn = null;   // 제어 + 코덱 협상용 (reliable: true)
-    let streamConn = null; // 고속 비디오 바이너리 스트리밍 전용 (reliable: false)
+    let streamConn = null; // 레거시 호환용
+    let fastVideoDc = null; // 진짜 비신뢰 UDP급 네이티브 DataChannel (ordered:false, maxRetransmits:0)
+    let latestDecodedFrame = null; // 휘리릭(배속) 방지용 최신 프레임 버퍼
     let localStream = null;
     let currentFacing = 'environment';
     let isSwitchingCam = false;
@@ -317,7 +319,7 @@
 
     // SCTP/UDP 단편화 손실 방지를 위한 13KB 패킷 분할 상한
     const CHUNK_PAYLOAD_MAX = 13000;
-    const MAX_BUFFERED_AMOUNT = 1024 * 384; // 384KB 초과 시 즉시 스킵 및 ABR 동작
+    const MAX_BUFFERED_AMOUNT = 1024 * 128; // 128KB 초과 시 즉시 스킵 (버퍼 적체·휘리릭 방지)
 
     const urlParams = new URLSearchParams(window.location.search);
     const paramCamId = urlParams.get('id');
@@ -586,14 +588,19 @@
             stats.forEach(r => {
               if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.localCandidateId) {
                 const localCand = stats.get(r.localCandidateId);
-                if (localCand && localCand.candidateType === 'relay') pathType = 'RELAY';
-                else if (localCand) pathType = 'P2P';
+                if (localCand && localCand.candidateType === 'relay') {
+                  const proto = (localCand.relayProtocol || localCand.protocol || '').toUpperCase();
+                  pathType = proto ? `RELAY(${proto})` : 'RELAY';
+                } else if (localCand) {
+                  const proto = (localCand.protocol || '').toUpperCase();
+                  pathType = proto ? `P2P(${proto})` : 'P2P';
+                }
               }
             });
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 연결 완료 (${pathType} · v5.2 STABLE-FIX)`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · v5.3 TRUE-UDP)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -607,6 +614,51 @@
       pc.oniceconnectionstatechange = updatePathBadge;
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         updatePathBadge();
+      }
+    }
+
+    function closeFastVideoDc() {
+      if (fastVideoDc) {
+        try { fastVideoDc.close(); } catch (e) {}
+        fastVideoDc = null;
+      }
+    }
+
+    function attachFastVideoChannel(pc, isViewer) {
+      closeFastVideoDc();
+      if (!pc) return;
+      try {
+        const dc = pc.createDataChannel('fast_video', {
+          negotiated: true,
+          id: 10,
+          ordered: false,
+          maxRetransmits: 0
+        });
+        dc.binaryType = 'arraybuffer';
+        fastVideoDc = dc;
+        dc.onopen = () => {
+          if (isViewer) {
+            startViewHudMonitor();
+            if (dataConn && dataConn.open) {
+              dataConn.send({ cmd: 'stream_ready' });
+            }
+          } else {
+            forceNextKeyFrame = true;
+            sendCodecInfoToViewer();
+          }
+        };
+        dc.onclose = () => {
+          if (fastVideoDc === dc) fastVideoDc = null;
+        };
+        if (isViewer) {
+          dc.onmessage = (ev) => {
+            if (ev.data instanceof ArrayBuffer) {
+              handleIncomingBinaryPacket(ev.data);
+            }
+          };
+        }
+      } catch (e) {
+        console.warn('fast_video 채널 생성 실패:', e);
       }
     }
 
@@ -676,9 +728,8 @@
 
     // 바이너리 패킷 포맷: [magic(1)=0xF5][flags(1: bit0=key, bit1=config)][frameId(4)][chunkIdx(2)][totalChunks(2)][timestampUs(8)][payload...]
     function sendEncodedChunkPacketized(chunk, metadata, frameId) {
-      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
-      if (!targetConn || !targetConn.open || !targetConn.dataChannel) return;
-      const dc = targetConn.dataChannel;
+      const dc = (fastVideoDc && fastVideoDc.readyState === 'open') ? fastVideoDc : null;
+      if (!dc) return;
 
       const rawData = new Uint8Array(chunk.byteLength);
       chunk.copyTo(rawData);
@@ -781,14 +832,13 @@
       let localFrameCounter = 0;
 
       const processSingleVideoFrame = (frame) => {
-        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
-        const dcReady = activeConn && activeConn.open && activeConn.dataChannel;
-        if (!dcReady || !videoEncoder || videoEncoder.state !== 'configured') {
+        const dc = (fastVideoDc && fastVideoDc.readyState === 'open') ? fastVideoDc : null;
+        if (!dc || !videoEncoder || videoEncoder.state !== 'configured') {
           frame.close();
           return;
         }
 
-        const congested = activeConn.dataChannel.bufferedAmount > MAX_BUFFERED_AMOUNT || videoEncoder.encodeQueueSize > 3;
+        const congested = dc.bufferedAmount > MAX_BUFFERED_AMOUNT || videoEncoder.encodeQueueSize > 3;
 
         if (congested) {
           frame.close();
@@ -865,6 +915,10 @@
       waitingForKeyFrame = true;
       droppedFrameStreak = 0;
       reassemblyMap.clear();
+      if (latestDecodedFrame) {
+        try { latestDecodedFrame.close(); } catch (e) {}
+        latestDecodedFrame = null;
+      }
       if (videoDecoder) {
         try {
           if (videoDecoder.state !== 'closed') videoDecoder.close();
@@ -890,14 +944,11 @@
 
       videoDecoder = new VideoDecoder({
         output: (videoFrame) => {
-          if (canvas.width !== videoFrame.displayWidth || canvas.height !== videoFrame.displayHeight) {
-            canvas.width = videoFrame.displayWidth;
-            canvas.height = videoFrame.displayHeight;
+          // 한꺼번에 쏟아져 들어온 과거 프레임은 폐기하고 최신 프레임만 화면 주사율에 맞춰 렌더링 (휘리릭 배속 차단)
+          if (latestDecodedFrame) {
+            try { latestDecodedFrame.close(); } catch (e) {}
           }
-          ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
-          videoFrame.close();
-
-          recvFramesWindow++;
+          latestDecodedFrame = videoFrame;
           ensureOverlayRenderLoop();
         },
         error: (e) => {
@@ -1176,12 +1227,16 @@
           monitorIceState(conn.peerConnection);
         }
         conn.on('open', () => {
+          attachFastVideoChannel(conn.peerConnection, false);
           conn.send({ cmd: 'auth_ok' });
           forceNextKeyFrame = true;
           sendCodecInfoToViewer();
         });
         conn.on('close', () => {
-          if (dataConn === conn) dataConn = null;
+          if (dataConn === conn) {
+            dataConn = null;
+            closeFastVideoDc();
+          }
         });
         conn.on('data', (data) => {
           if (!data || typeof data !== 'object') return;
@@ -1299,6 +1354,7 @@
       isCameraStoppedByUser = true;
       stopWebCodecsEncoder();
 
+      closeFastVideoDc();
       if (currentCall) {
         try { currentCall.close(); } catch (e) {}
         currentCall = null;
@@ -1443,10 +1499,12 @@
       clearInterval(viewHudTimer);
       stopOverlayRenderLoop();
       resetWebCodecsDecoder();
+      closeFastVideoDc();
       if (currentCall) {
         try { currentCall.close(); } catch (e) {}
         currentCall = null;
       }
+      closeFastVideoDc();
       if (streamConn) {
         try { streamConn.close(); } catch (e) {}
         streamConn = null;
@@ -1547,24 +1605,17 @@
       setStatus('카메라(' + customId + ') 인증 및 연결 시도 중...', 'warn');
       document.getElementById('viewHud').textContent = '인증 확인 및 저지연 고속 채널 핸드셰이크 중...';
 
-      let controlOpened = false;
-      let streamOpened = false;
-      const trySendStreamReady = () => {
-        if (controlOpened && streamOpened && dataConn && dataConn.open) {
-          dataConn.send({ cmd: 'stream_ready' });
-        }
-      };
-
-      // 1. 제어 및 코덱 협상용 신뢰성 채널
+      // 1. 제어 및 코덱 협상용 신뢰성 채널 + 동일 연결 내 네이티브 비신뢰(maxRetransmits:0) 영상 채널 생성
       dataConn = peer.connect(targetBrokerId, {
         label: 'control',
         reliable: true,
         metadata: { authToken }
       });
       dataConn.on('open', () => {
-        controlOpened = true;
-        if (dataConn.peerConnection) monitorIceState(dataConn.peerConnection);
-        trySendStreamReady();
+        if (dataConn.peerConnection) {
+          monitorIceState(dataConn.peerConnection);
+          attachFastVideoChannel(dataConn.peerConnection, true);
+        }
       });
 
       dataConn.on('data', (data) => {
@@ -1600,24 +1651,7 @@
         }
       });
 
-      // 2. 비디오 바이너리 전용 비신뢰·무순서(UDP급 저지연) 스트리밍 채널
-      streamConn = peer.connect(targetBrokerId, {
-        label: 'video_stream',
-        reliable: false,
-        serialization: 'raw',
-        metadata: { authToken }
-      });
-      streamConn.on('open', () => {
-        streamOpened = true;
-        if (streamConn.peerConnection) monitorIceState(streamConn.peerConnection);
-        trySendStreamReady();
-        startViewHudMonitor();
-      });
-      streamConn.on('data', (data) => {
-        if (data instanceof ArrayBuffer) {
-          handleIncomingBinaryPacket(data);
-        }
-      });
+      // 2. 영상 바이너리는 위 dataConn.peerConnection의 네이티브 fast_video(ordered:false, maxRetransmits:0) 채널로 단일 전송
 
       // 3. 양방향 음성(PTT) 및 폴백 비디오용 미디어 콜
       let audioOnlyStream;
@@ -1758,7 +1792,21 @@
       const canvas = document.getElementById('overlayCanvas');
       const ctx = canvas.getContext('2d');
 
+      const remoteCanvasEl = document.getElementById('remoteCanvas');
+      const remoteCanvasCtx = remoteCanvasEl.getContext('2d', { alpha: false });
+
       async function frame(now) {
+        if (!useLegacyFallback && latestDecodedFrame) {
+          const vf = latestDecodedFrame;
+          latestDecodedFrame = null;
+          if (remoteCanvasEl.width !== vf.displayWidth || remoteCanvasEl.height !== vf.displayHeight) {
+            remoteCanvasEl.width = vf.displayWidth;
+            remoteCanvasEl.height = vf.displayHeight;
+          }
+          remoteCanvasCtx.drawImage(vf, 0, 0, remoteCanvasEl.width, remoteCanvasEl.height);
+          vf.close();
+          recvFramesWindow++;
+        }
         const src = sourceEl();
         const w = useLegacyFallback ? src.videoWidth : src.width;
         const h = useLegacyFallback ? src.videoHeight : src.height;
