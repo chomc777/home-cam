@@ -70,7 +70,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.5 DECODER-FIX</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.6 LOW-LATENCY</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -320,7 +320,7 @@
     let torchOn = false;
 
     const CHUNK_PAYLOAD_MAX = 13000;
-    const MAX_BUFFERED_AMOUNT = 1024 * 384;
+    const MAX_BUFFERED_AMOUNT = 1024 * 96;
     const REASSEMBLY_MAX_AGE_MS = 2000;
     const MAX_STORED_CLIPS = 30;
     const NIGHT_FILTER_CSS = 'brightness(2.1) contrast(1.35) saturate(0.6)';
@@ -591,7 +591,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 암호화 인증 완료 (${pathType} · v5.5)`, 'ok');
+          setStatus(`실시간 암호화 인증 완료 (${pathType} · v5.6)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -683,7 +683,7 @@
     }
 
     function sendEncodedChunkPacketized(chunk, metadata, frameId) {
-      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
+      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
       if (!targetConn || !targetConn.open || !targetConn.dataChannel) return;
       const dc = targetConn.dataChannel;
 
@@ -813,7 +813,7 @@
       let lastIdleEncodeTime = 0;
 
       const processSingleVideoFrame = (frame) => {
-        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
+        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
         const dcReady = activeConn && activeConn.open && activeConn.dataChannel;
         if (!dcReady || !videoEncoder || videoEncoder.state !== 'configured') {
           frame.close();
@@ -948,11 +948,15 @@
             canvas.width = videoFrame.displayWidth;
             canvas.height = videoFrame.displayHeight;
           }
-          // 야간보정은 캔버스 컨텍스트에만 1회 적용 (CSS 중복 적용 방지 + 녹화/스냅샷 동시 반영)
-          ctx.save();
-          ctx.filter = nightEnabled ? NIGHT_FILTER_CSS : 'none';
-          ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
-          ctx.restore();
+          // 야간보정 ON일 때만 ctx.filter 적용 (OFF 시 GPU 가속 유지 및 저지연 렌더링)
+          if (nightEnabled) {
+            ctx.save();
+            ctx.filter = NIGHT_FILTER_CSS;
+            ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
+            ctx.restore();
+          } else {
+            ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
+          }
           videoFrame.close();
 
           recvFramesWindow++;
@@ -1076,6 +1080,16 @@
         requestKeyFrameThrottled();
         return true;
       }
+
+      // 디코더 대기열이 2프레임 초과로 밀리면 즉시 스킵하고 최신 키프레임으로 점프 (지연 누적 방지)
+      if (videoDecoder && videoDecoder.decodeQueueSize > 2) {
+        if (!isKey) {
+          waitingForKeyFrame = true;
+          requestKeyFrameThrottled();
+          return true;
+        }
+      }
+
       if (isKey) waitingForKeyFrame = false;
 
       try {
