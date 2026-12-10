@@ -64,7 +64,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.0 VIDEO-FIX</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.1 TRACK-FIX</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -328,27 +328,8 @@
       return builtInServers;
     }
 
-    function preferH264Codec(pc) {
-      try {
-        if (!pc || !pc.getTransceivers || !RTCRtpSender.getCapabilities) return;
-        const caps = RTCRtpSender.getCapabilities('video');
-        if (!caps || !caps.codecs) return;
-        const h264 = caps.codecs.filter(c => c.mimeType.toLowerCase() === 'video/h264');
-        const others = caps.codecs.filter(c => c.mimeType.toLowerCase() !== 'video/h264');
-        if (h264.length === 0) return;
-        pc.getTransceivers().forEach(t => {
-          if (t.sender && t.sender.track && t.sender.track.kind === 'video' && t.setCodecPreferences) {
-            t.setCodecPreferences([...h264, ...others]);
-          }
-        });
-      } catch (e) {
-        console.warn('Codec preference skipped:', e);
-      }
-    }
-
     function monitorIceState(pc) {
       if (!pc) return;
-      preferH264Codec(pc);
       pc.oniceconnectionstatechange = () => {
         const s = pc.iceConnectionState;
         const prefix = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY: ' : 'P2P: ';
@@ -621,6 +602,20 @@
       videoEl.play().catch(() => {});
     }
 
+    function createDummyViewerStream(audioStream) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 16, 16);
+      const dummyVideoStream = canvas.captureStream(1);
+      const combined = new MediaStream();
+      dummyVideoStream.getVideoTracks().forEach(t => combined.addTrack(t));
+      audioStream.getAudioTracks().forEach(t => combined.addTrack(t));
+      return combined;
+    }
+
     function createSilentAudioStream() {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
@@ -655,13 +650,16 @@
         document.getElementById('netInfo').textContent = '제어 채널 연결됨';
       });
 
-      let outgoingStream;
+      let audioOnlyStream;
       try {
-        outgoingStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        outgoingStream.getAudioTracks().forEach(t => t.enabled = false);
+        audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        audioOnlyStream.getAudioTracks().forEach(t => t.enabled = false);
       } catch (e) {
-        outgoingStream = createSilentAudioStream();
+        audioOnlyStream = createSilentAudioStream();
       }
+
+      // PeerJS Offer SDP에 비디오 채널(m=video)을 반드시 포함시키기 위한 16x16 더미 비디오 트랙 결합
+      const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
       const call = peer.call(targetId, outgoingStream);
       if (!call) return setStatus('연결 호출 실패', 'err');
