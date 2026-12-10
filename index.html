@@ -70,7 +70,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.3 TRUE-UDP</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.4 ZERO-LAG</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -255,7 +255,7 @@
     let currentCall = null;
     let dataConn = null;   // 제어 + 코덱 협상용 (reliable: true)
     let streamConn = null; // 레거시 호환용
-    let fastVideoDc = null; // 진짜 비신뢰 UDP급 네이티브 DataChannel (ordered:false, maxRetransmits:0)
+    let fastVideoDc = null; // 순서보장 + 250ms 타임아웃 네이티브 DataChannel (ordered:true, maxPacketLifeTime:250)
     let latestDecodedFrame = null; // 휘리릭(배속) 방지용 최신 프레임 버퍼
     let localStream = null;
     let currentFacing = 'environment';
@@ -295,6 +295,8 @@
     let videoDecoder = null;
     let decoderConfigured = false;
     let waitingForKeyFrame = true;
+    let lastDecodedFrameId = -1;
+    let overlayHasContent = false;
     let droppedFrameStreak = 0;
     let lastKeyRequestTime = 0;
     let recvBytesWindow = 0;
@@ -600,7 +602,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 연결 완료 (${pathType} · v5.3 TRUE-UDP)`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · v5.4 ZERO-LAG)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -631,8 +633,8 @@
         const dc = pc.createDataChannel('fast_video', {
           negotiated: true,
           id: 10,
-          ordered: false,
-          maxRetransmits: 0
+          ordered: true,
+          maxPacketLifeTime: 250
         });
         dc.binaryType = 'arraybuffer';
         fastVideoDc = dc;
@@ -699,10 +701,10 @@
 
     async function selectSupportedEncoderConfig(width, height, bitrate, framerate) {
       const candidates = [
+        'avc1.42E01F', // H.264 Baseline (초저지연·모바일 HW 인코더/디코더 호환성 최상)
+        'avc1.4d401f', // H.264 Main Profile
         'avc1.64001f', // H.264 High Profile L3.1
         'avc1.640028', // H.264 High Profile L4.0
-        'avc1.4d401f', // H.264 Main Profile
-        'avc1.42E01F', // H.264 Baseline (iOS Safari 하드웨어 인코더 호환성 최상)
         'vp8'
       ];
       for (const codec of candidates) {
@@ -827,7 +829,7 @@
       sendCodecInfoToViewer();
 
       encodeLoopActive = true;
-      const keyInterval = Math.max(45, targetFps * 3); // 3초마다 키프레임 삽입 (LTE/TURN 대역폭 급증 방지)
+      const keyInterval = Math.max(30, targetFps * 2); // 2초마다 키프레임 삽입 (유실 시 빠른 복구)
       let lastKeyFrameSentTime = 0;
       let localFrameCounter = 0;
 
@@ -875,14 +877,22 @@
       };
 
       if (hasTrackProcessor) {
-        // Chrome / Android / Desktop 고속 경로
+        // Chrome / Android / Desktop 고속 경로 + targetFps 프레임 간격 제어(Pacing)
         const processor = new MediaStreamTrackProcessor({ track: videoTrack });
         frameReader = processor.readable.getReader();
+        const minFrameIntervalMs = 1000 / Math.max(1, targetFps);
+        let lastPacedFrameTime = 0;
         (async () => {
           try {
             while (encodeLoopActive) {
               const { value: frame, done } = await frameReader.read();
               if (done || !frame) break;
+              const nowMs = performance.now();
+              if (lastPacedFrameTime > 0 && (nowMs - lastPacedFrameTime) < (minFrameIntervalMs - 2)) {
+                frame.close();
+                continue;
+              }
+              lastPacedFrameTime = nowMs;
               processSingleVideoFrame(frame);
             }
           } catch (e) {
@@ -913,6 +923,7 @@
     function resetWebCodecsDecoder() {
       decoderConfigured = false;
       waitingForKeyFrame = true;
+      lastDecodedFrameId = -1;
       droppedFrameStreak = 0;
       reassemblyMap.clear();
       if (latestDecodedFrame) {
@@ -1049,7 +1060,17 @@
         requestKeyFrameThrottled();
         return true;
       }
-      if (isKey) waitingForKeyFrame = false;
+
+      // 델타(P) 프레임 연속성 검증: 직전 프레임이 1장이라도 빠졌거나 순서가 어긋나면 디코딩하지 않고 키프레임 대기
+      if (!isKey) {
+        if (lastDecodedFrameId < 0 || frameId !== lastDecodedFrameId + 1) {
+          waitingForKeyFrame = true;
+          requestKeyFrameThrottled();
+          return true;
+        }
+      } else {
+        waitingForKeyFrame = false;
+      }
 
       try {
         const encodedChunk = new EncodedVideoChunk({
@@ -1058,8 +1079,10 @@
           data: frameBytes
         });
         videoDecoder.decode(encodedChunk);
+        lastDecodedFrameId = frameId;
       } catch (e) {
         waitingForKeyFrame = true;
+        lastDecodedFrameId = -1;
         requestKeyFrameThrottled();
       }
 
@@ -1504,7 +1527,6 @@
         try { currentCall.close(); } catch (e) {}
         currentCall = null;
       }
-      closeFastVideoDc();
       if (streamConn) {
         try { streamConn.close(); } catch (e) {}
         streamConn = null;
@@ -1605,7 +1627,7 @@
       setStatus('카메라(' + customId + ') 인증 및 연결 시도 중...', 'warn');
       document.getElementById('viewHud').textContent = '인증 확인 및 저지연 고속 채널 핸드셰이크 중...';
 
-      // 1. 제어 및 코덱 협상용 신뢰성 채널 + 동일 연결 내 네이티브 비신뢰(maxRetransmits:0) 영상 채널 생성
+      // 1. 제어 및 코덱 협상용 신뢰성 채널 + 동일 연결 내 네이티브 저지연(ordered:true, maxPacketLifeTime:250) 영상 채널 생성
       dataConn = peer.connect(targetBrokerId, {
         label: 'control',
         reliable: true,
@@ -1651,7 +1673,7 @@
         }
       });
 
-      // 2. 영상 바이너리는 위 dataConn.peerConnection의 네이티브 fast_video(ordered:false, maxRetransmits:0) 채널로 단일 전송
+      // 2. 영상 바이너리는 위 dataConn.peerConnection의 네이티브 fast_video(ordered:true, maxPacketLifeTime:250) 채널로 단일 전송
 
       // 3. 양방향 음성(PTT) 및 폴백 비디오용 미디어 콜
       let audioOnlyStream;
@@ -1807,21 +1829,22 @@
           vf.close();
           recvFramesWindow++;
         }
-        const src = sourceEl();
-        const w = useLegacyFallback ? src.videoWidth : src.width;
-        const h = useLegacyFallback ? src.videoHeight : src.height;
-        if (w > 0 && h > 0) {
-          if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
-          }
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-          if (aiEnabled && cocoModel && now - lastAiTime > 450) {
+        if (aiEnabled && cocoModel && now - lastAiTime > 450) {
+          const src = sourceEl();
+          const w = useLegacyFallback ? src.videoWidth : src.width;
+          const h = useLegacyFallback ? src.videoHeight : src.height;
+          if (w > 0 && h > 0) {
+            if (canvas.width !== w || canvas.height !== h) {
+              canvas.width = w;
+              canvas.height = h;
+            }
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
             lastAiTime = now;
             const predictions = await cocoModel.detect(src);
+            let drewBox = false;
             predictions.forEach(p => {
               if (p.score > 0.55) {
+                drewBox = true;
                 ctx.strokeStyle = '#10b981';
                 ctx.lineWidth = 3;
                 ctx.strokeRect(...p.bbox);
@@ -1834,7 +1857,11 @@
                 }
               }
             });
+            overlayHasContent = drewBox;
           }
+        } else if (!aiEnabled && overlayHasContent) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          overlayHasContent = false;
         }
         renderLoopId = requestAnimationFrame(frame);
       }
