@@ -67,7 +67,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.5 SMOOTH-FPS</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.6 LOCK-RES</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -224,6 +224,7 @@
     let initTimer = null;
     let renderLoopStarted = false;
     let statsTimer = null;
+    let senderLockTimer = null;
 
     let viewRotation = 0;
     let viewCoverMode = false;
@@ -344,7 +345,7 @@
       return builtInServers;
     }
 
-    function boostSdpBitrate(sdp, maxKbps = 2500) {
+    function boostSdpBitrate(sdp, maxKbps = 4000) {
       if (!sdp) return sdp;
       let lines = sdp.split('\r\n');
       let out = [];
@@ -368,7 +369,7 @@
           continue;
         }
         if (inVideo && line.startsWith('a=fmtp:')) {
-          const params = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=800;x-google-start-bitrate=1500`;
+          const params = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=1200;x-google-start-bitrate=2500`;
           if (!line.includes('x-google-max-bitrate')) {
             line = line + (line.endsWith(' ') ? '' : ';') + params;
           }
@@ -394,13 +395,13 @@
       } catch (e) {}
     }
 
-    async function enforceSmoothSender(pc) {
+    async function enforceLockedSender(pc) {
       if (!pc) return;
       preferH264Codec(pc);
       try {
         const resVal = document.getElementById('resSelect')?.value || '1280x720';
         const fpsVal = Number(document.getElementById('fpsSelect')?.value || 24);
-        const targetBitrate = resVal.startsWith('1920') ? 3200000 : (resVal.startsWith('1280') ? 1800000 : 800000);
+        const targetBitrate = resVal.startsWith('1920') ? 4500000 : (resVal.startsWith('1280') ? 2800000 : 1000000);
         const senders = pc.getSenders();
         for (const sender of senders) {
           if (sender.track && sender.track.kind === 'video') {
@@ -410,13 +411,24 @@
             }
             params.encodings[0].maxBitrate = targetBitrate;
             params.encodings[0].maxFramerate = fpsVal;
-            params.degradationPreference = 'balanced'; // 프레임 우선 균형 모드
+            params.encodings[0].scaleResolutionDownBy = 1.0; // 해상도 다운스케일링 원천 차단
+            params.degradationPreference = 'maintain-resolution';
             await sender.setParameters(params);
           }
         }
       } catch (e) {
-        console.warn('Sender parameter setup skipped:', e);
+        console.warn('Sender lock skipped:', e);
       }
+    }
+
+    function startSenderLockLoop(pc) {
+      clearInterval(senderLockTimer);
+      enforceLockedSender(pc);
+      senderLockTimer = setInterval(() => {
+        if (pc && (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed')) {
+          enforceLockedSender(pc);
+        }
+      }, 2000);
     }
 
     function monitorIceState(pc) {
@@ -427,9 +439,10 @@
         const prefix = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY: ' : 'P2P: ';
         document.getElementById('netInfo').textContent = prefix + s;
         if (s === 'connected' || s === 'completed') {
-          enforceSmoothSender(pc);
+          startSenderLockLoop(pc);
           setStatus('실시간 연결 완료!', 'ok');
         } else if (s === 'failed' || s === 'disconnected') {
+          clearInterval(senderLockTimer);
           setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
         }
       };
@@ -455,6 +468,7 @@
         try { peer.destroy(); } catch (e) {}
       }
       clearTimeout(initTimer);
+      clearInterval(senderLockTimer);
 
       const iceServers = await fetchIceServers();
       const forceRelay = localStorage.getItem('cf_force_relay') === '1';
@@ -512,11 +526,11 @@
         }
 
         call.answer(localStream, {
-          sdpTransform: (sdp) => boostSdpBitrate(sdp, 2500)
+          sdpTransform: (sdp) => boostSdpBitrate(sdp, 4000)
         });
         currentCall = call;
         monitorIceState(call.peerConnection);
-        enforceSmoothSender(call.peerConnection);
+        startSenderLockLoop(call.peerConnection);
 
         call.on('stream', (viewerAudioStream) => {
           const audioEl = document.getElementById('remoteAudio');
@@ -579,7 +593,6 @@
           localStream.getVideoTracks().forEach(t => t.stop());
         }
 
-        // max: fps 제한을 제거하여 하드웨어 센서 노출 지연/프레임 반토막 방지
         const videoConstraints = {
           facingMode: { ideal: currentFacing },
           width: { ideal: w },
@@ -604,7 +617,7 @@
 
         const vTrack = localStream.getVideoTracks()[0];
         if (vTrack && 'contentHint' in vTrack) {
-          vTrack.contentHint = 'motion'; // 프레임 부드러움 최우선 인코딩 힌트
+          vTrack.contentHint = 'motion';
         }
         const s = vTrack ? vTrack.getSettings() : {};
         const facingLabel = currentFacing === 'user' ? '전면' : '후면';
@@ -615,7 +628,7 @@
           const sender = currentCall.peerConnection.getSenders().find(sd => sd.track && sd.track.kind === 'video');
           if (sender && vTrack) {
             await sender.replaceTrack(vTrack);
-            await enforceSmoothSender(currentCall.peerConnection);
+            await enforceLockedSender(currentCall.peerConnection);
           }
         }
 
@@ -841,7 +854,7 @@
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
       const call = peer.call(targetId, outgoingStream, {
-        sdpTransform: (sdp) => boostSdpBitrate(sdp, 2500)
+        sdpTransform: (sdp) => boostSdpBitrate(sdp, 4000)
       });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
