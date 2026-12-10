@@ -71,7 +71,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.8 iOS-WEBRTC</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.9 AUDIO-TOGGLE</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -221,10 +221,11 @@
         <canvas id="overlayCanvas"></canvas>
         <div id="viewHud" class="video-hud">영상 수신 대기 중</div>
       </div>
-      <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
+      <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center; gap:8px;">
         <span>* iOS·Android 하이브리드 초저지연 스트리밍 (화면 탭 시 키프레임 즉시 갱신)</span>
-        <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteAudio()">🔊 소리 켜기</button>
+        <button id="btnSound" class="btn-secondary" style="padding:5px 10px; font-size:0.78rem; white-space:nowrap;" onclick="toggleViewerSound()">🔇 소리 OFF</button>
       </div>
+      <audio id="viewerRemoteAudio" autoplay playsinline muted></audio>
 
       <div class="controls-grid">
         <button id="btnZoom" class="btn-secondary" onclick="toggleViewerZoom()">🔍 1:1 원배율 OFF</button>
@@ -314,6 +315,7 @@
     let viewRotation = 0;
     let viewCoverMode = false;
     let viewZoomMode = false;
+    let viewerSoundOn = false;
 
     let aiEnabled = false;
     let nightEnabled = false;
@@ -660,7 +662,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 연결 완료 (${pathType} · v5.8 iOS-WEBRTC)`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · v5.9 AUDIO-TOGGLE)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -1897,6 +1899,12 @@
       const videoEl = document.getElementById('remoteVideo');
       videoEl.pause();
       videoEl.srcObject = null;
+      const viewerAudioEl = document.getElementById('viewerRemoteAudio');
+      if (viewerAudioEl) {
+        viewerAudioEl.pause();
+        viewerAudioEl.srcObject = null;
+        viewerAudioEl.muted = true;
+      }
       const canvas = document.getElementById('remoteCanvas');
       canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
       canvas.width = 0;
@@ -1908,13 +1916,31 @@
       setStatus('카메라 연결을 종료했습니다.', 'warn');
     }
 
-    function unmuteRemoteAudio() {
-      const audioEl = document.getElementById('remoteAudio');
+    function updateViewerSoundUI() {
+      const btn = document.getElementById('btnSound');
+      if (!btn) return;
+      if (viewerSoundOn) {
+        btn.classList.add('btn-active');
+        btn.textContent = '🔊 소리 ON';
+      } else {
+        btn.classList.remove('btn-active');
+        btn.textContent = '🔇 소리 OFF';
+      }
+    }
+
+    function toggleViewerSound() {
+      viewerSoundOn = !viewerSoundOn;
+      const viewerAudioEl = document.getElementById('viewerRemoteAudio');
       const videoEl = document.getElementById('remoteVideo');
-      audioEl.muted = false;
-      audioEl.play().catch(() => {});
-      videoEl.muted = false;
-      videoEl.play().catch(() => {});
+      // 비디오 태그는 항상 muted 유지(자동재생 보호 및 이중 소리 에코 방지), 전용 오디오 태그로만 ON/OFF 제어
+      if (videoEl) videoEl.muted = true;
+      if (viewerAudioEl) {
+        viewerAudioEl.muted = !viewerSoundOn;
+        if (viewerSoundOn) {
+          viewerAudioEl.play().catch(() => {});
+        }
+      }
+      updateViewerSoundUI();
     }
 
     function createSilentAudioStream() {
@@ -2053,15 +2079,23 @@
       monitorIceState(call.peerConnection);
 
       call.on('stream', (remoteStream) => {
-        const audioEl = document.getElementById('remoteAudio');
-        audioEl.srcObject = remoteStream;
-        audioEl.play().catch(() => {});
+        const viewerAudioEl = document.getElementById('viewerRemoteAudio');
+        if (viewerAudioEl) {
+          const audioTracks = remoteStream.getAudioTracks();
+          viewerAudioEl.srcObject = audioTracks.length > 0 ? new MediaStream(audioTracks) : remoteStream;
+          viewerAudioEl.muted = !viewerSoundOn;
+          if (viewerSoundOn) {
+            viewerAudioEl.play().catch(() => {});
+          }
+        }
+        updateViewerSoundUI();
 
         if (remoteStream.getVideoTracks().length > 0) {
           useLegacyFallback = true;
           clearInterval(viewHudTimer);
           document.getElementById('remoteCanvas').classList.add('hidden');
           const videoEl = document.getElementById('remoteVideo');
+          videoEl.muted = true;
           videoEl.classList.remove('hidden');
           videoEl.srcObject = remoteStream;
           videoEl.play().catch(() => {});
