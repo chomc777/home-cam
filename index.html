@@ -31,11 +31,11 @@
     .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
     .hidden { display: none !important; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    .col { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 130px; }
+    .col { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 110px; }
     label { font-size: 0.8rem; color: var(--muted); }
     select, input[type="text"], input[type="password"], input:not([type]) { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: #12151b; color: var(--text); font-size: 0.9rem; }
     input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
-    button { padding: 10px 14px; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; font-size: 0.88rem; transition: opacity 0.15s; }
+    button { padding: 10px 12px; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; font-size: 0.86rem; transition: opacity 0.15s; }
     button:active { opacity: 0.8; }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-success { background: var(--success); color: #fff; }
@@ -43,9 +43,10 @@
     .btn-secondary { background: #262b36; color: var(--text); border: 1px solid var(--border); }
     .btn-active { background: #f59e0b !important; color: #000 !important; }
     .video-wrap { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-    video { width: 100%; height: 100%; object-fit: contain; background: #000; }
-    canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.65); padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; color: #10b981; pointer-events: none; }
+    .video-wrap.tall { aspect-ratio: 4/3; }
+    video { width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform 0.25s ease; }
+    canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: transform 0.25s ease; }
+    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.65); padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; color: #10b981; pointer-events: none; z-index: 5; }
     .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
@@ -64,7 +65,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.1 TRACK-FIX</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.2 CAM-UX-FIX</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -123,10 +124,17 @@
           </select>
         </div>
         <div class="col">
-          <label>프레임 제한 (발열 억제)</label>
+          <label>송출 방향</label>
+          <select id="orientSelect" onchange="restartCameraStream()">
+            <option value="landscape" selected>가로 (16:9)</option>
+            <option value="portrait">세로 (9:16)</option>
+          </select>
+        </div>
+        <div class="col">
+          <label>프레임 제한</label>
           <select id="fpsSelect" onchange="restartCameraStream()">
             <option value="10">10 fps (초절전)</option>
-            <option value="15" selected>15 fps (CCTV 추천)</option>
+            <option value="15" selected>15 fps (추천)</option>
             <option value="24">24 fps (표준)</option>
             <option value="30">30 fps (부드러움)</option>
           </select>
@@ -151,7 +159,7 @@
 
       <div class="controls-grid">
         <button id="btnStartCam" class="btn-primary" onclick="startCamera()">▶ 송출 시작</button>
-        <button class="btn-secondary" onclick="switchCameraDevice()">🔄 전/후면 전환</button>
+        <button id="btnCamFacing" class="btn-secondary" onclick="switchCameraDevice()">🔄 카메라: 후면</button>
         <button class="btn-secondary" onclick="toggleOled(true)">🌙 절전 화면 끄기</button>
       </div>
       <audio id="remoteAudio" autoplay playsinline></audio>
@@ -169,23 +177,25 @@
         </div>
       </div>
 
-      <div class="video-wrap" onclick="forcePlayRemoteVideo()">
+      <div id="viewVideoWrap" class="video-wrap" onclick="forcePlayRemoteVideo()">
         <video id="remoteVideo" autoplay playsinline muted></video>
         <canvas id="overlayCanvas"></canvas>
         <div id="viewHud" class="video-hud">영상 수신 대기 중</div>
       </div>
       <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
-        <span>* 화면이 멈춰있으면 영상을 한 번 탭하세요</span>
+        <span>* 화면이 세로이거나 작으면 아래 회전/채움 버튼 사용</span>
         <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteVideo()">🔊 소리 켜기</button>
       </div>
 
       <div class="controls-grid">
+        <button id="btnRotate" class="btn-secondary" onclick="rotateViewerVideo()">🔄 화면 회전 (0°)</button>
+        <button id="btnFit" class="btn-secondary" onclick="toggleViewerFit()">⛶ 화면 맞춤 (전체)</button>
         <button id="btnPtt" class="btn-secondary" onmousedown="startTalk()" onmouseup="stopTalk()" ontouchstart="startTalk()" ontouchend="stopTalk()">🎙️ 눌러서 말하기</button>
         <button id="btnRec" class="btn-secondary" onclick="toggleRecord()">⏺️ 수동 녹화</button>
         <button id="btnSnapshot" class="btn-secondary" onclick="takeSnapshot()">📸 스냅샷</button>
         <button id="btnAi" class="btn-secondary" onclick="toggleAI()">🤖 AI 감지 OFF</button>
         <button id="btnNight" class="btn-secondary" onclick="toggleNightVision()">🌃 야간보정 OFF</button>
-        <button class="btn-secondary" onclick="sendCommand('switch_cam')">🔄 전/후면 전환</button>
+        <button class="btn-secondary" onclick="sendCommand('switch_cam')">📷 전/후면 전환</button>
         <button class="btn-secondary" onclick="sendCommand('toggle_torch')">🔦 보조조명</button>
       </div>
     </section>
@@ -206,12 +216,15 @@
     let currentCall = null;
     let dataConn = null;
     let localStream = null;
-    let videoDevices = [];
-    let currentDeviceIndex = 0;
+    let currentFacing = 'environment'; // 'environment' (후면) | 'user' (전면)
+    let isSwitchingCam = false;
     let wakeLock = null;
     let initTimer = null;
     let renderLoopStarted = false;
     let statsTimer = null;
+
+    let viewRotation = 0; // 0, 90, 180, 270
+    let viewCoverMode = false;
 
     let aiEnabled = false;
     let nightEnabled = false;
@@ -468,37 +481,50 @@
       initPeer(false);
     }
 
-    async function refreshVideoDevices(activeStream = null) {
-      const allDevices = await navigator.mediaDevices.enumerateDevices();
-      videoDevices = allDevices.filter(d => d.kind === 'videoinput' && d.deviceId);
-      if (activeStream && videoDevices.length > 0) {
-        const activeId = activeStream.getVideoTracks()[0]?.getSettings()?.deviceId;
-        const foundIdx = videoDevices.findIndex(d => d.deviceId === activeId);
-        if (foundIdx >= 0) currentDeviceIndex = foundIdx;
-      }
-    }
-
-    async function startCamera(useDeviceId = null) {
+    async function startCamera() {
+      if (isSwitchingCam) return;
+      isSwitchingCam = true;
       try {
-        const [w, h] = document.getElementById('resSelect').value.split('x').map(Number);
+        const [rawW, rawH] = document.getElementById('resSelect').value.split('x').map(Number);
+        const isPortrait = document.getElementById('orientSelect').value === 'portrait';
+        const w = isPortrait ? rawH : rawW;
+        const h = isPortrait ? rawW : rawH;
         const fps = Number(document.getElementById('fpsSelect').value);
 
-        const videoConstraints = useDeviceId
-          ? { deviceId: { exact: useDeviceId }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } }
-          : { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps, max: fps } };
+        // 1) 기존 비디오 트랙만 먼저 정지해 모바일 하드웨어 점유 충돌 및 반복 권한 팝업 방지
+        const existingAudioTracks = localStream ? localStream.getAudioTracks().filter(t => t.readyState === 'live') : [];
+        if (localStream) {
+          localStream.getVideoTracks().forEach(t => t.stop());
+        }
 
-        const newStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
-        await refreshVideoDevices(newStream);
+        const videoConstraints = {
+          facingMode: { ideal: currentFacing },
+          width: { ideal: w },
+          height: { ideal: h },
+          frameRate: { ideal: fps, max: fps }
+        };
 
-        if (localStream) localStream.getTracks().forEach(t => t.stop());
+        // 이미 살아있는 오디오 트랙이 있으면 오디오 권한을 다시 요청하지 않음
+        const mediaReq = existingAudioTracks.length > 0
+          ? { video: videoConstraints, audio: false }
+          : { video: videoConstraints, audio: true };
+
+        const newStream = await navigator.mediaDevices.getUserMedia(mediaReq);
+        if (existingAudioTracks.length > 0) {
+          existingAudioTracks.forEach(t => newStream.addTrack(t));
+        }
+
         localStream = newStream;
         const localVideo = document.getElementById('localVideo');
         localVideo.srcObject = localStream;
+        localVideo.style.transform = currentFacing === 'user' ? 'scaleX(-1)' : 'none';
         await localVideo.play().catch(() => {});
 
         const vTrack = localStream.getVideoTracks()[0];
         const s = vTrack ? vTrack.getSettings() : {};
-        document.getElementById('camHud').textContent = `송출: ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps`;
+        const facingLabel = currentFacing === 'user' ? '전면' : '후면';
+        document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
+        document.getElementById('camHud').textContent = `${facingLabel} ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps`;
 
         if (currentCall && currentCall.peerConnection) {
           const sender = currentCall.peerConnection.getSenders().find(sd => sd.track && sd.track.kind === 'video');
@@ -512,26 +538,22 @@
 
         document.getElementById('btnStartCam').textContent = '● 송출 중';
         document.getElementById('btnStartCam').className = 'btn-success';
-        setStatus('카메라 송출 중 (ID: ' + (peer?.id || '') + ')', 'ok');
+        setStatus(`카메라 송출 중 (${facingLabel} / ID: ${peer?.id || ''})`, 'ok');
       } catch (e) {
-        setStatus('카메라 권한/실행 실패: ' + e.message, 'err');
+        setStatus('카메라 전환/실행 오류: ' + e.message, 'err');
+      } finally {
+        isSwitchingCam = false;
       }
     }
 
     async function switchCameraDevice() {
-      await refreshVideoDevices(localStream);
-      if (videoDevices.length > 1) {
-        currentDeviceIndex = (currentDeviceIndex + 1) % videoDevices.length;
-        await startCamera(videoDevices[currentDeviceIndex].deviceId);
-        setStatus(`카메라 전환 완료 (${currentDeviceIndex + 1}/${videoDevices.length})`, 'ok');
-      } else {
-        setStatus('전환할 다른 카메라가 없습니다.', 'warn');
-      }
+      currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
+      await startCamera();
     }
 
     function restartCameraStream() {
       if (!localStream) return;
-      startCamera(videoDevices[currentDeviceIndex]?.deviceId || null);
+      startCamera();
     }
 
     function copyShareLink() {
@@ -543,6 +565,34 @@
 
     function toggleOled(show) {
       document.getElementById('oledOverlay').classList.toggle('hidden', !show);
+    }
+
+    function applyViewerTransform() {
+      const videoEl = document.getElementById('remoteVideo');
+      const canvasEl = document.getElementById('overlayCanvas');
+      const wrapEl = document.getElementById('viewVideoWrap');
+
+      const isQuarterTurn = viewRotation === 90 || viewRotation === 270;
+      const scale = isQuarterTurn ? 1.55 : 1;
+      const transformStr = `rotate(${viewRotation}deg) scale(${scale})`;
+
+      videoEl.style.transform = transformStr;
+      canvasEl.style.transform = transformStr;
+      videoEl.style.objectFit = viewCoverMode ? 'cover' : 'contain';
+      wrapEl.classList.toggle('tall', viewCoverMode);
+
+      document.getElementById('btnRotate').textContent = `🔄 화면 회전 (${viewRotation}°)`;
+      document.getElementById('btnFit').textContent = viewCoverMode ? '⛶ 화면 맞춤 (꽉참)' : '⛶ 화면 맞춤 (전체)';
+    }
+
+    function rotateViewerVideo() {
+      viewRotation = (viewRotation + 90) % 360;
+      applyViewerTransform();
+    }
+
+    function toggleViewerFit() {
+      viewCoverMode = !viewCoverMode;
+      applyViewerTransform();
     }
 
     function forcePlayRemoteVideo() {
@@ -558,13 +608,13 @@
         const vTracks = remoteStream.getVideoTracks();
         const hud = document.getElementById('viewHud');
         if (vTracks.length === 0) {
-          hud.textContent = '⚠️ 수신된 비디오 트랙 없음 (카메라 송출 확인)';
+          hud.textContent = '⚠️ 수신된 비디오 트랙 없음';
           hud.style.color = '#ef4444';
           return;
         }
         const t = vTracks[0];
         if (videoEl.videoWidth > 0) {
-          hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} (${t.readyState})`;
+          hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} (${viewRotation}°)`;
           hud.style.color = '#10b981';
         } else {
           hud.textContent = `트랙 수신됨(${t.readyState}) - 디코딩 대기 중...`;
@@ -658,7 +708,6 @@
         audioOnlyStream = createSilentAudioStream();
       }
 
-      // PeerJS Offer SDP에 비디오 채널(m=video)을 반드시 포함시키기 위한 16x16 더미 비디오 트랙 결합
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
       const call = peer.call(targetId, outgoingStream);
