@@ -6,161 +6,6 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>HomeCam P2P Pro</title>
-  <script>
-    // v4.1 TRUE-UNLOCK: 브라우저 전역 RTCPeerConnection 원천 프로토타입 후킹
-    // PeerJS가 내부적으로 생성하는 모든 Offer/Answer/Remote SDP를 100% 가로채 비트레이트 잠금을 원천 해제
-    (function () {
-      window.__homecamSdpParams = { maxKbps: 12000, minKbps: 3000 };
-
-      window.__optimizeSdpGlobal = function (sdp) {
-        if (!sdp || typeof sdp !== 'string') return sdp;
-        const maxKbps = (window.__homecamSdpParams && window.__homecamSdpParams.maxKbps) || 12000;
-        const minKbps = (window.__homecamSdpParams && window.__homecamSdpParams.minKbps) || 3000;
-        const startKbps = Math.max(minKbps, Math.round(maxKbps * 0.7));
-
-        const lines = sdp.split('\r\n');
-        const h264High = [];
-        const h264Other = [];
-        const rtxMap = {};
-
-        for (const line of lines) {
-          const m = line.match(/^a=rtpmap:(\d+)\s+H264\//i);
-          if (m) h264Other.push(m[1]);
-        }
-        for (const line of lines) {
-          const m = line.match(/^a=fmtp:(\d+)\s+(.+)/i);
-          if (m) {
-            const pt = m[1];
-            const params = m[2];
-            const aptMatch = params.match(/apt=(\d+)/i);
-            if (aptMatch) {
-              rtxMap[aptMatch[1]] = pt;
-            } else if (h264Other.includes(pt) && /profile-level-id=6400/i.test(params)) {
-              h264High.push(pt);
-            }
-          }
-        }
-
-        const h264Ordered = [...h264High, ...h264Other.filter(p => !h264High.includes(p))];
-        const prioritizedWithRtx = [];
-        for (const pt of h264Ordered) {
-          prioritizedWithRtx.push(pt);
-          if (rtxMap[pt]) prioritizedWithRtx.push(rtxMap[pt]);
-        }
-
-        const out = [];
-        let inVideo = false;
-        let bandwidthInjected = false;
-
-        for (let i = 0; i < lines.length; i++) {
-          let line = lines[i];
-
-          if (line.startsWith('m=video')) {
-            inVideo = true;
-            bandwidthInjected = false;
-            if (prioritizedWithRtx.length > 0) {
-              const parts = line.split(' ');
-              const header = parts.slice(0, 3);
-              const payloads = parts.slice(3);
-              const rest = payloads.filter(p => !prioritizedWithRtx.includes(p));
-              line = [...header, ...prioritizedWithRtx, ...rest].join(' ');
-            }
-            out.push(line);
-            continue;
-          }
-
-          if (line.startsWith('m=') && !line.startsWith('m=video')) {
-            inVideo = false;
-          }
-
-          if (inVideo && (line.startsWith('b=AS:') || line.startsWith('b=TIAS:'))) {
-            continue;
-          }
-
-          if (inVideo && !bandwidthInjected && (line.startsWith('c=IN') || line.startsWith('a=rtcp:'))) {
-            out.push(line);
-            out.push(`b=AS:${maxKbps}`);
-            out.push(`b=TIAS:${maxKbps * 1000}`);
-            bandwidthInjected = true;
-            continue;
-          }
-
-          if (inVideo && line.startsWith('a=fmtp:')) {
-            const ptMatch = line.match(/^a=fmtp:(\d+)\s+/);
-            if (ptMatch && h264Ordered.includes(ptMatch[1])) {
-              line = line
-                .replace(/;?x-google-max-bitrate=\d+/gi, '')
-                .replace(/;?x-google-min-bitrate=\d+/gi, '')
-                .replace(/;?x-google-start-bitrate=\d+/gi, '');
-              const bitParams = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps}`;
-              line = line + (line.endsWith(';') ? '' : ';') + bitParams;
-            }
-          }
-
-          out.push(line);
-        }
-
-        return out.join('\r\n');
-      };
-
-      const OrigRTCPeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection;
-      if (OrigRTCPeerConnection && !OrigRTCPeerConnection.__homecamHooked) {
-        const proto = OrigRTCPeerConnection.prototype;
-
-        const origSetLocal = proto.setLocalDescription;
-        proto.setLocalDescription = function (desc) {
-          try {
-            if (desc && desc.sdp) {
-              desc = new RTCSessionDescription({
-                type: desc.type,
-                sdp: window.__optimizeSdpGlobal(desc.sdp)
-              });
-            }
-          } catch (e) {}
-          return origSetLocal.apply(this, desc ? [desc] : []);
-        };
-
-        const origSetRemote = proto.setRemoteDescription;
-        proto.setRemoteDescription = function (desc) {
-          try {
-            if (desc && desc.sdp) {
-              desc = new RTCSessionDescription({
-                type: desc.type,
-                sdp: window.__optimizeSdpGlobal(desc.sdp)
-              });
-            }
-          } catch (e) {}
-          return origSetRemote.apply(this, [desc]);
-        };
-
-        const origCreateOffer = proto.createOffer;
-        proto.createOffer = async function (options) {
-          const offer = await origCreateOffer.apply(this, arguments);
-          if (offer && offer.sdp) {
-            return new RTCSessionDescription({
-              type: offer.type,
-              sdp: window.__optimizeSdpGlobal(offer.sdp)
-            });
-          }
-          return offer;
-        };
-
-        const origCreateAnswer = proto.createAnswer;
-        proto.createAnswer = async function (options) {
-          const answer = await origCreateAnswer.apply(this, arguments);
-          if (answer && answer.sdp) {
-            return new RTCSessionDescription({
-              type: answer.type,
-              sdp: window.__optimizeSdpGlobal(answer.sdp)
-            });
-          }
-          return answer;
-        };
-
-        OrigRTCPeerConnection.__homecamHooked = true;
-      }
-    })();
-  </script>
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
@@ -177,7 +22,7 @@
     body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
     header { padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     header h1 { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--success); color: #000; font-weight: 700; }
+    .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: #8b5cf6; color: #fff; font-weight: 700; }
     main { flex: 1; padding: 16px; max-width: 820px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .flex-col { display: flex; flex-direction: column; gap: 12px; }
@@ -201,10 +46,10 @@
     .video-wrap { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; cursor: pointer; }
     .video-wrap.tall { aspect-ratio: 4/3; }
     .video-wrap.zoomed { overflow: auto; display: block; aspect-ratio: auto; max-height: 75vh; }
-    .video-wrap.zoomed video { width: auto; height: auto; min-width: 100%; max-width: none; }
-    video { width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform 0.25s ease; }
+    .video-wrap.zoomed video, .video-wrap.zoomed canvas#remoteCanvas { width: auto; height: auto; min-width: 100%; max-width: none; }
+    video, canvas#remoteCanvas { width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform 0.25s ease; display: block; }
     canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: transform 0.25s ease; }
-    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.82); padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; color: #10b981; pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
+    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.84); padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; color: #10b981; pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
     .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
@@ -223,7 +68,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v4.1 TRUE-UNLOCK</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.0 WEBCODECS-DIRECT</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -283,6 +128,15 @@
           </select>
         </div>
         <div class="col">
+          <label>송출 비트레이트 (고정)</label>
+          <select id="bitrateSelect" onchange="restartCameraStream()">
+            <option value="5000000" selected>5.0 Mbps (초선명)</option>
+            <option value="8000000">8.0 Mbps (무손실급)</option>
+            <option value="3500000">3.5 Mbps (균형)</option>
+            <option value="2000000">2.0 Mbps (데이터절약)</option>
+          </select>
+        </div>
+        <div class="col">
           <label>송출 방향</label>
           <select id="orientSelect" onchange="restartCameraStream()">
             <option value="landscape" selected>가로 (16:9)</option>
@@ -292,9 +146,9 @@
         <div class="col">
           <label>목표 프레임</label>
           <select id="fpsSelect" onchange="restartCameraStream()">
-            <option value="24" selected>24 fps (표준 고정)</option>
-            <option value="30">30 fps (부드러움 고정)</option>
-            <option value="15">15 fps (깨짐방지/절전)</option>
+            <option value="24" selected>24 fps (표준)</option>
+            <option value="30">30 fps (부드러움)</option>
+            <option value="15">15 fps (절전)</option>
           </select>
         </div>
       </div>
@@ -337,14 +191,15 @@
         </div>
       </div>
 
-      <div id="viewVideoWrap" class="video-wrap" onclick="forcePlayRemoteVideo()">
-        <video id="remoteVideo" autoplay playsinline muted></video>
+      <div id="viewVideoWrap" class="video-wrap" onclick="requestKeyFrameFromCam()">
+        <canvas id="remoteCanvas"></canvas>
+        <video id="remoteVideo" autoplay playsinline muted class="hidden"></video>
         <canvas id="overlayCanvas"></canvas>
         <div id="viewHud" class="video-hud">영상 수신 대기 중</div>
       </div>
       <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
-        <span>* 작은 글씨를 보려면 [🔍 1:1 원배율]을 누르세요</span>
-        <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteVideo()">🔊 소리 켜기</button>
+        <span>* WebCodecs 무손실 직송 엔진 (화면을 탭하면 즉시 키프레임 갱신)</span>
+        <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteAudio()">🔊 소리 켜기</button>
       </div>
 
       <div class="controls-grid">
@@ -384,8 +239,25 @@
     let initTimer = null;
     let renderLoopStarted = false;
     let statsTimer = null;
-    let camStatsTimer = null;
-    let senderLockTimer = null;
+
+    // WebCodecs 직송 파이프라인 상태
+    let videoEncoder = null;
+    let frameReader = null;
+    let encodeLoopActive = false;
+    let forceNextKeyFrame = true;
+    let encoderCodecString = '';
+    let sentBytesWindow = 0;
+    let sentFramesWindow = 0;
+    let lastCamStatsTime = 0;
+
+    let videoDecoder = null;
+    let decoderConfigured = false;
+    let waitingForKeyFrame = true;
+    let recvBytesWindow = 0;
+    let recvFramesWindow = 0;
+    let lastViewStatsTime = 0;
+    let reassemblyMap = new Map();
+    let useLegacyFallback = false;
 
     let viewRotation = 0;
     let viewCoverMode = false;
@@ -400,6 +272,9 @@
     let autoRecTimeout = null;
     let autoRecCooldown = false;
     let torchOn = false;
+
+    const CHUNK_PAYLOAD_MAX = 14000; // 안전한 SCTP 단일 메시지 크기 (14KB)
+    const MAX_BUFFERED_AMOUNT = 1024 * 1024 * 2; // DataChannel 백프레셔 임계값 2MB
 
     const urlParams = new URLSearchParams(window.location.search);
     const paramCamId = urlParams.get('id');
@@ -520,103 +395,6 @@
       return builtInServers;
     }
 
-    async function enforceZeroDropSender(pc) {
-      if (!pc) return;
-      try {
-        const resVal = document.getElementById('resSelect')?.value || '1280x720';
-        const fpsVal = Number(document.getElementById('fpsSelect')?.value || 24);
-        const is1080 = resVal.startsWith('1920');
-        const is480 = resVal.startsWith('854');
-
-        const maxBitrate = is1080 ? 12000000 : (is480 ? 2500000 : 8000000);
-        const minBitrate = is1080 ? 5000000 : (is480 ? 1000000 : 3000000);
-        window.__homecamSdpParams = {
-          maxKbps: Math.round(maxBitrate / 1000),
-          minKbps: Math.round(minBitrate / 1000)
-        };
-
-        const senders = pc.getSenders();
-        for (const sender of senders) {
-          if (sender.track && sender.track.kind === 'video') {
-            const params = sender.getParameters();
-            if (!params.encodings || params.encodings.length === 0) {
-              params.encodings = [{}];
-            }
-            params.encodings[0].maxBitrate = maxBitrate;
-            params.encodings[0].minBitrate = minBitrate;
-            params.encodings[0].maxFramerate = fpsVal;
-            params.encodings[0].scaleResolutionDownBy = 1.0;
-            params.encodings[0].networkPriority = 'high';
-            params.encodings[0].priority = 'high';
-            // 대역폭 변동 시 화면 블록 깨짐을 방지하면서 해상도/프레임 균형 보호
-            params.degradationPreference = 'balanced';
-            await sender.setParameters(params);
-          }
-        }
-      } catch (e) {
-        console.warn('Zero-drop lock skipped:', e);
-      }
-    }
-
-    function startSenderLockLoop(pc) {
-      clearInterval(senderLockTimer);
-      clearInterval(camStatsTimer);
-
-      enforceZeroDropSender(pc);
-      setTimeout(() => enforceZeroDropSender(pc), 300);
-      setTimeout(() => enforceZeroDropSender(pc), 1200);
-      setTimeout(() => enforceZeroDropSender(pc), 2500);
-
-      let lastBytes = 0;
-      let lastFrames = 0;
-      let lastTs = 0;
-
-      senderLockTimer = setInterval(() => {
-        if (pc && (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed')) {
-          enforceZeroDropSender(pc);
-        }
-      }, 1500);
-
-      camStatsTimer = setInterval(async () => {
-        if (!pc || (pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed')) return;
-        try {
-          const stats = await pc.getStats(null);
-          let codecName = '';
-          let outbound = null;
-          stats.forEach(r => {
-            if (r.type === 'outbound-rtp' && r.kind === 'video') outbound = r;
-          });
-          if (outbound && outbound.codecId) {
-            const codecReport = stats.get(outbound.codecId);
-            if (codecReport && codecReport.mimeType) {
-              codecName = codecReport.mimeType.split('/')[1].toUpperCase();
-            }
-          }
-          if (outbound && outbound.bytesSent) {
-            const now = outbound.timestamp;
-            const frames = outbound.framesEncoded || 0;
-            if (lastBytes && lastTs && now > lastTs) {
-              const dt = (now - lastTs) / 1000;
-              const mbps = (((outbound.bytesSent - lastBytes) * 8) / dt / 1000000).toFixed(2);
-              const encFps = lastFrames ? Math.round((frames - lastFrames) / dt) : '-';
-              const limit = outbound.qualityLimitationReason && outbound.qualityLimitationReason !== 'none'
-                ? ` [제한:${outbound.qualityLimitationReason.toUpperCase()}]`
-                : '';
-              const facingLabel = currentFacing === 'user' ? '전면' : '후면';
-              const w = outbound.frameWidth || 1280;
-              const h = outbound.frameHeight || 720;
-              document.getElementById('camHud').textContent =
-                `${facingLabel} ${w}x${h} | 송출 ${encFps}fps | ${mbps}Mbps (${codecName || 'HW'})${limit}`;
-            }
-            lastBytes = outbound.bytesSent;
-            lastFrames = frames;
-            lastTs = now;
-          }
-        } catch (e) {}
-      }, 1000);
-    }
-
-    // netInfo 덮어쓰기 버그 수정: 오직 실제 ICE 후보 쌍(P2P vs RELAY) 경로만 표시
     function monitorIceState(pc) {
       if (!pc) return;
       const updatePathBadge = async () => {
@@ -636,13 +414,10 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          startSenderLockLoop(pc);
-          setStatus(`실시간 연결 완료 (${pathType})`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · WebCodecs)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
-            clearInterval(senderLockTimer);
-            clearInterval(camStatsTimer);
             if (!isCameraStoppedByUser) {
               setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
             }
@@ -656,6 +431,349 @@
       }
     }
 
+    // ================= WebCodecs 송출 엔진 (카메라 모드) =================
+    function stopWebCodecsEncoder() {
+      encodeLoopActive = false;
+      if (frameReader) {
+        try { frameReader.cancel(); } catch (e) {}
+        frameReader = null;
+      }
+      if (videoEncoder) {
+        try {
+          if (videoEncoder.state !== 'closed') videoEncoder.close();
+        } catch (e) {}
+        videoEncoder = null;
+      }
+    }
+
+    async function selectSupportedEncoderConfig(width, height, bitrate, framerate) {
+      const candidates = [
+        'avc1.640028', // H.264 High Profile L4.0 (1080p)
+        'avc1.64001f', // H.264 High Profile L3.1 (720p)
+        'avc1.4d4028', // H.264 Main Profile
+        'avc1.42E01F', // H.264 Baseline
+        'vp09.00.10.08',
+        'vp8'
+      ];
+      for (const codec of candidates) {
+        const cfg = {
+          codec,
+          width,
+          height,
+          bitrate,
+          framerate,
+          bitrateMode: 'constant',
+          latencyMode: 'realtime',
+          avc: codec.startsWith('avc1') ? { format: 'annexb' } : undefined
+        };
+        try {
+          const support = await VideoEncoder.isConfigSupported(cfg);
+          if (support && support.supported) {
+            return support.config;
+          }
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    // 바이너리 패킷 포맷: [magic(1)=0xF5][flags(1: bit0=key, bit1=config)][frameId(4)][chunkIdx(2)][totalChunks(2)][timestampUs(8)][payload...]
+    function sendEncodedChunkPacketized(chunk, metadata, frameId) {
+      if (!dataConn || !dataConn.open || !dataConn.dataChannel) return;
+      const dc = dataConn.dataChannel;
+
+      const rawData = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(rawData);
+
+      let descBytes = null;
+      if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
+        descBytes = new Uint8Array(metadata.decoderConfig.description);
+      }
+
+      let fullPayload;
+      let hasConfig = false;
+      if (descBytes && descBytes.byteLength > 0) {
+        hasConfig = true;
+        fullPayload = new Uint8Array(4 + descBytes.byteLength + rawData.byteLength);
+        new DataView(fullPayload.buffer).setUint32(0, descBytes.byteLength, true);
+        fullPayload.set(descBytes, 4);
+        fullPayload.set(rawData, 4 + descBytes.byteLength);
+      } else {
+        fullPayload = rawData;
+      }
+
+      const totalChunks = Math.max(1, Math.ceil(fullPayload.byteLength / CHUNK_PAYLOAD_MAX));
+      const isKey = chunk.type === 'key';
+      const flags = (isKey ? 1 : 0) | (hasConfig ? 2 : 0);
+
+      for (let idx = 0; idx < totalChunks; idx++) {
+        const start = idx * CHUNK_PAYLOAD_MAX;
+        const end = Math.min(fullPayload.byteLength, start + CHUNK_PAYLOAD_MAX);
+        const slice = fullPayload.subarray(start, end);
+
+        const pkt = new ArrayBuffer(18 + slice.byteLength);
+        const view = new DataView(pkt);
+        view.setUint8(0, 0xF5);
+        view.setUint8(1, flags);
+        view.setUint32(2, frameId, true);
+        view.setUint16(6, idx, true);
+        view.setUint16(8, totalChunks, true);
+        view.setFloat64(10, chunk.timestamp, true);
+        new Uint8Array(pkt, 18).set(slice);
+
+        dc.send(pkt);
+        sentBytesWindow += pkt.byteLength;
+      }
+      sentFramesWindow++;
+    }
+
+    async function startWebCodecsEncoder(videoTrack) {
+      stopWebCodecsEncoder();
+      if (typeof VideoEncoder === 'undefined' || typeof MediaStreamTrackProcessor === 'undefined') {
+        console.warn('WebCodecs 미지원 브라우저 - 기본 WebRTC 스트림으로 폴백');
+        return false;
+      }
+
+      const settings = videoTrack.getSettings();
+      const width = settings.width || 1280;
+      const height = settings.height || 720;
+      const targetBitrate = Number(document.getElementById('bitrateSelect')?.value || 5000000);
+      const targetFps = Number(document.getElementById('fpsSelect')?.value || 24);
+
+      const encConfig = await selectSupportedEncoderConfig(width, height, targetBitrate, targetFps);
+      if (!encConfig) return false;
+
+      encoderCodecString = encConfig.codec.startsWith('avc1') ? 'H264-WC' : encConfig.codec.toUpperCase();
+      let frameSeq = 0;
+      forceNextKeyFrame = true;
+      sentBytesWindow = 0;
+      sentFramesWindow = 0;
+      lastCamStatsTime = performance.now();
+
+      videoEncoder = new VideoEncoder({
+        output: (chunk, metadata) => {
+          sendEncodedChunkPacketized(chunk, metadata, frameSeq++);
+        },
+        error: (err) => {
+          console.error('VideoEncoder 오류:', err);
+        }
+      });
+
+      videoEncoder.configure(encConfig);
+
+      const processor = new MediaStreamTrackProcessor({ track: videoTrack });
+      frameReader = processor.readable.getReader();
+      encodeLoopActive = true;
+
+      const keyInterval = Math.max(15, targetFps * 2); // 2초마다 키프레임 삽입
+      let localFrameCounter = 0;
+
+      (async () => {
+        try {
+          while (encodeLoopActive) {
+            const { value: frame, done } = await frameReader.read();
+            if (done || !frame) break;
+
+            const dcReady = dataConn && dataConn.open && dataConn.dataChannel;
+            if (!dcReady || !videoEncoder || videoEncoder.state !== 'configured') {
+              frame.close();
+              continue;
+            }
+
+            // DataChannel 전송 버퍼가 2MB 이상 쌓일 때만 현재 프레임 스킵 (절대 화질을 뭉개지 않음)
+            if (dataConn.dataChannel.bufferedAmount > MAX_BUFFERED_AMOUNT || videoEncoder.encodeQueueSize > 3) {
+              frame.close();
+              continue;
+            }
+
+            const isKey = forceNextKeyFrame || (localFrameCounter % keyInterval === 0);
+            forceNextKeyFrame = false;
+            localFrameCounter++;
+
+            videoEncoder.encode(frame, { keyFrame: isKey });
+            frame.close();
+
+            const now = performance.now();
+            if (now - lastCamStatsTime >= 1000) {
+              const dt = (now - lastCamStatsTime) / 1000;
+              const mbps = ((sentBytesWindow * 8) / dt / 1000000).toFixed(2);
+              const encFps = Math.round(sentFramesWindow / dt);
+              const facingLabel = currentFacing === 'user' ? '전면' : '후면';
+              document.getElementById('camHud').textContent =
+                `${facingLabel} ${width}x${height} | 송출 ${encFps}fps | ${mbps} Mbps (${encoderCodecString})`;
+              sentBytesWindow = 0;
+              sentFramesWindow = 0;
+              lastCamStatsTime = now;
+            }
+          }
+        } catch (e) {
+          console.warn('Encode loop ended:', e);
+        }
+      })();
+
+      return true;
+    }
+
+    // ================= WebCodecs 수신 디코딩 엔진 (뷰어 모드) =================
+    function resetWebCodecsDecoder() {
+      decoderConfigured = false;
+      waitingForKeyFrame = true;
+      reassemblyMap.clear();
+      if (videoDecoder) {
+        try {
+          if (videoDecoder.state !== 'closed') videoDecoder.close();
+        } catch (e) {}
+        videoDecoder = null;
+      }
+    }
+
+    function ensureWebCodecsDecoder(codecName, width, height, description) {
+      if (videoDecoder && videoDecoder.state === 'configured' && decoderConfigured) return;
+      resetWebCodecsDecoder();
+
+      const canvas = document.getElementById('remoteCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      videoDecoder = new VideoDecoder({
+        output: (videoFrame) => {
+          if (canvas.width !== videoFrame.displayWidth || canvas.height !== videoFrame.displayHeight) {
+            canvas.width = videoFrame.displayWidth;
+            canvas.height = videoFrame.displayHeight;
+          }
+          ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
+          videoFrame.close();
+
+          recvFramesWindow++;
+          if (!renderLoopStarted) {
+            renderLoopStarted = true;
+            startRenderLoop();
+          }
+        },
+        error: (e) => {
+          console.error('VideoDecoder 오류:', e);
+          waitingForKeyFrame = true;
+          requestKeyFrameFromCam();
+        }
+      });
+
+      const cfg = {
+        codec: codecName || 'avc1.640028',
+        optimizeForLatency: true
+      };
+      if (description && description.byteLength > 0) {
+        cfg.description = description;
+      }
+      videoDecoder.configure(cfg);
+      decoderConfigured = true;
+    }
+
+    function handleIncomingBinaryPacket(buf) {
+      if (!(buf instanceof ArrayBuffer) || buf.byteLength < 18) return false;
+      const view = new DataView(buf);
+      if (view.getUint8(0) !== 0xF5) return false;
+
+      recvBytesWindow += buf.byteLength;
+
+      const flags = view.getUint8(1);
+      const isKey = (flags & 1) !== 0;
+      const hasConfig = (flags & 2) !== 0;
+      const frameId = view.getUint32(2, true);
+      const chunkIdx = view.getUint16(6, true);
+      const totalChunks = view.getUint16(8, true);
+      const timestamp = view.getFloat64(10, true);
+      const slice = new Uint8Array(buf, 18);
+
+      let fullData = null;
+      if (totalChunks === 1) {
+        fullData = slice;
+      } else {
+        let entry = reassemblyMap.get(frameId);
+        if (!entry) {
+          entry = { chunks: new Array(totalChunks), received: 0, ts: performance.now() };
+          reassemblyMap.set(frameId, entry);
+          if (reassemblyMap.size > 15) {
+            const oldestKey = reassemblyMap.keys().next().value;
+            reassemblyMap.delete(oldestKey);
+          }
+        }
+        if (!entry.chunks[chunkIdx]) {
+          entry.chunks[chunkIdx] = slice;
+          entry.received++;
+        }
+        if (entry.received < totalChunks) return true;
+
+        reassemblyMap.delete(frameId);
+        let totalLen = 0;
+        for (const c of entry.chunks) totalLen += c.byteLength;
+        fullData = new Uint8Array(totalLen);
+        let offset = 0;
+        for (const c of entry.chunks) {
+          fullData.set(c, offset);
+          offset += c.byteLength;
+        }
+      }
+
+      let description = null;
+      let frameBytes = fullData;
+      if (hasConfig && fullData.byteLength > 4) {
+        const descLen = new DataView(fullData.buffer, fullData.byteOffset, 4).getUint32(0, true);
+        if (4 + descLen <= fullData.byteLength) {
+          description = fullData.subarray(4, 4 + descLen);
+          frameBytes = fullData.subarray(4 + descLen);
+        }
+      }
+
+      if (typeof VideoDecoder === 'undefined') return true;
+
+      if (!decoderConfigured) {
+        if (!isKey) {
+          requestKeyFrameFromCam();
+          return true;
+        }
+        ensureWebCodecsDecoder(window._remoteCodec || 'avc1.640028', 1280, 720, description);
+      }
+
+      if (waitingForKeyFrame && !isKey) {
+        return true;
+      }
+      if (isKey) waitingForKeyFrame = false;
+
+      try {
+        const encodedChunk = new EncodedVideoChunk({
+          type: isKey ? 'key' : 'delta',
+          timestamp,
+          data: frameBytes
+        });
+        videoDecoder.decode(encodedChunk);
+      } catch (e) {
+        waitingForKeyFrame = true;
+        requestKeyFrameFromCam();
+      }
+
+      const now = performance.now();
+      if (now - lastViewStatsTime >= 1000) {
+        const dt = (now - lastViewStatsTime) / 1000;
+        const mbps = ((recvBytesWindow * 8) / dt / 1000000).toFixed(2);
+        const fps = Math.round(recvFramesWindow / dt);
+        const canvas = document.getElementById('remoteCanvas');
+        const hud = document.getElementById('viewHud');
+        if (canvas.width > 0) {
+          hud.textContent = `LIVE ${canvas.width}x${canvas.height} | ${fps}fps | ${mbps} Mbps (WebCodecs)`;
+          hud.style.color = '#10b981';
+          setStatus('실시간 무손실 초고화질 수신 중!', 'ok');
+        }
+        recvBytesWindow = 0;
+        recvFramesWindow = 0;
+        lastViewStatsTime = now;
+      }
+
+      return true;
+    }
+
+    function requestKeyFrameFromCam() {
+      sendCommand('request_keyframe');
+    }
+
+    // ================= PeerJS 시그널링 & 연결 =================
     function getOrCreateCamId(forceNew = false) {
       let id = localStorage.getItem('homecam_saved_id');
       if (forceNew || !id || !id.startsWith('cam-')) {
@@ -676,8 +794,6 @@
         try { peer.destroy(); } catch (e) {}
       }
       clearTimeout(initTimer);
-      clearInterval(senderLockTimer);
-      clearInterval(camStatsTimer);
 
       const iceServers = await fetchIceServers();
       const forceRelay = localStorage.getItem('cf_force_relay') === '1';
@@ -719,12 +835,12 @@
         }
       });
 
+      // 오디오(양방향 음성) + 폴백 비디오용 미디어 채널
       peer.on('call', async (call) => {
         if (isCameraStoppedByUser) {
           try { call.close(); } catch (e) {}
           return;
         }
-        setStatus('뷰어 연결 요청 수신됨...', 'warn');
         if (currentCall) {
           try { currentCall.close(); } catch (e) {}
         }
@@ -734,29 +850,42 @@
           await startCamera();
         }
 
-        if (!localStream || !localStream.getVideoTracks().length) {
-          setStatus('카메라 영상 트랙이 없어 응답 불가', 'err');
-          return;
+        // WebCodecs 지원 시에는 오디오 트랙만 MediaStream으로 보내 대역폭 점유 방지
+        let answerStream = localStream;
+        if (typeof VideoEncoder !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined') {
+          answerStream = new MediaStream(localStream.getAudioTracks());
         }
 
-        call.answer(localStream, {
-          sdpTransform: (sdp) => window.__optimizeSdpGlobal(sdp)
-        });
+        call.answer(answerStream);
         currentCall = call;
         monitorIceState(call.peerConnection);
-        startSenderLockLoop(call.peerConnection);
 
         call.on('stream', (viewerAudioStream) => {
           const audioEl = document.getElementById('remoteAudio');
           audioEl.srcObject = viewerAudioStream;
           audioEl.play().catch(() => {});
         });
-        setStatus('뷰어 실시간 초고화질 송출 중!', 'ok');
       });
 
+      // 핵심 고속 바이너리 프레임 + 제어 DataChannel 수신 (카메라 쪽)
       peer.on('connection', (conn) => {
         dataConn = conn;
+        if (conn.peerConnection) {
+          monitorIceState(conn.peerConnection);
+        }
+        conn.on('open', () => {
+          forceNextKeyFrame = true;
+          conn.send({
+            cmd: 'codec_info',
+            codec: encoderCodecString.includes('H264') ? 'avc1.640028' : 'vp8',
+            webcodecs: typeof VideoEncoder !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined'
+          });
+        });
         conn.on('data', (data) => {
+          if (!data || typeof data !== 'object') return;
+          if (data.cmd === 'request_keyframe') {
+            forceNextKeyFrame = true;
+          }
           if (data.cmd === 'switch_cam') switchCameraDevice();
           if (data.cmd === 'toggle_torch') {
             torchOn = !torchOn;
@@ -804,6 +933,7 @@
         const fps = Number(document.getElementById('fpsSelect').value);
 
         const existingAudioTracks = localStream ? localStream.getAudioTracks().filter(t => t.readyState === 'live') : [];
+        stopWebCodecsEncoder();
         if (localStream) {
           localStream.getVideoTracks().forEach(t => t.stop());
         }
@@ -831,20 +961,21 @@
         await localVideo.play().catch(() => {});
 
         const vTrack = localStream.getVideoTracks()[0];
-        if (vTrack && 'contentHint' in vTrack) {
-          vTrack.contentHint = 'motion';
-        }
         const s = vTrack ? vTrack.getSettings() : {};
         const facingLabel = currentFacing === 'user' ? '전면' : '후면';
         document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
-        document.getElementById('camHud').textContent = `${facingLabel} ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps`;
+        document.getElementById('camHud').textContent = `${facingLabel} ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps 준비됨`;
 
-        if (currentCall && currentCall.peerConnection) {
-          const sender = currentCall.peerConnection.getSenders().find(sd => sd.track && sd.track.kind === 'video');
-          if (sender && vTrack) {
-            await sender.replaceTrack(vTrack);
-            await enforceZeroDropSender(currentCall.peerConnection);
-          }
+        // WebCodecs 직접 인코딩 파이프라인 가동
+        await startWebCodecsEncoder(vTrack);
+
+        if (dataConn && dataConn.open) {
+          forceNextKeyFrame = true;
+          dataConn.send({
+            cmd: 'codec_info',
+            codec: encoderCodecString.includes('H264') ? 'avc1.640028' : 'vp8',
+            webcodecs: typeof VideoEncoder !== 'undefined' && typeof MediaStreamTrackProcessor !== 'undefined'
+          });
         }
 
         document.getElementById('remoteAudio').play().catch(() => {});
@@ -864,8 +995,7 @@
 
     function stopCamera() {
       isCameraStoppedByUser = true;
-      clearInterval(senderLockTimer);
-      clearInterval(camStatsTimer);
+      stopWebCodecsEncoder();
 
       if (currentCall) {
         try { currentCall.close(); } catch (e) {}
@@ -912,7 +1042,8 @@
       const id = document.getElementById('myCamId').value;
       if (!id || id.includes('중')) return alert('아직 ID 발급 중입니다.');
       const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
-      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!\n' + url));
+      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!
+' + url));
     }
 
     function toggleOled(show) {
@@ -920,6 +1051,7 @@
     }
 
     function applyViewerTransform() {
+      const canvasMain = document.getElementById('remoteCanvas');
       const videoEl = document.getElementById('remoteVideo');
       const canvasEl = document.getElementById('overlayCanvas');
       const wrapEl = document.getElementById('viewVideoWrap');
@@ -930,8 +1062,11 @@
       btnZoom.textContent = viewZoomMode ? '🔍 1:1 원배율 ON' : '🔍 1:1 원배율 OFF';
 
       if (viewZoomMode) {
-        videoEl.style.transform = viewRotation ? `rotate(${viewRotation}deg)` : 'none';
-        canvasEl.style.transform = videoEl.style.transform;
+        const t = viewRotation ? `rotate(${viewRotation}deg)` : 'none';
+        canvasMain.style.transform = t;
+        videoEl.style.transform = t;
+        canvasEl.style.transform = t;
+        canvasMain.style.objectFit = 'none';
         videoEl.style.objectFit = 'none';
         wrapEl.classList.remove('tall');
         return;
@@ -941,8 +1076,10 @@
       const scale = isQuarterTurn ? 1.55 : 1;
       const transformStr = `rotate(${viewRotation}deg) scale(${scale})`;
 
+      canvasMain.style.transform = transformStr;
       videoEl.style.transform = transformStr;
       canvasEl.style.transform = transformStr;
+      canvasMain.style.objectFit = viewCoverMode ? 'cover' : 'contain';
       videoEl.style.objectFit = viewCoverMode ? 'cover' : 'contain';
       wrapEl.classList.toggle('tall', viewCoverMode);
 
@@ -965,89 +1102,9 @@
       applyViewerTransform();
     }
 
-    function forcePlayRemoteVideo() {
-      const videoEl = document.getElementById('remoteVideo');
-      if (videoEl.srcObject) {
-        videoEl.play().catch(() => {});
-      }
-    }
-
-    function startRemoteStatsMonitor(videoEl, remoteStream) {
-      clearInterval(statsTimer);
-      window._lastBytes = 0;
-      window._lastFrames = 0;
-      window._lastStatsTime = 0;
-      statsTimer = setInterval(() => {
-        const vTracks = remoteStream.getVideoTracks();
-        const hud = document.getElementById('viewHud');
-        if (vTracks.length === 0) {
-          hud.textContent = '⚠️ 수신된 비디오 트랙 없음';
-          hud.style.color = '#ef4444';
-          return;
-        }
-        const t = vTracks[0];
-        if (videoEl.videoWidth > 0) {
-          if (currentCall && currentCall.peerConnection) {
-            currentCall.peerConnection.getStats(null).then(stats => {
-              let codecLabel = '';
-              stats.forEach(report => {
-                if (report.type === 'inbound-rtp' && report.kind === 'video' && report.bytesReceived) {
-                  if (report.codecId) {
-                    const c = stats.get(report.codecId);
-                    if (c && c.mimeType) codecLabel = ` (${c.mimeType.split('/')[1].toUpperCase()})`;
-                  }
-                  const now = report.timestamp;
-                  const frames = report.framesDecoded || 0;
-                  if (window._lastBytes && window._lastStatsTime && now > window._lastStatsTime) {
-                    const dt = (now - window._lastStatsTime) / 1000;
-                    const mbps = (((report.bytesReceived - window._lastBytes) * 8) / dt / 1000000).toFixed(2);
-                    const fps = window._lastFrames ? Math.round((frames - window._lastFrames) / dt) : '-';
-                    hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} | ${fps}fps | ${mbps} Mbps${codecLabel}`;
-                  }
-                  window._lastBytes = report.bytesReceived;
-                  window._lastFrames = frames;
-                  window._lastStatsTime = now;
-                }
-              });
-            }).catch(() => {});
-          }
-          if (!hud.textContent.includes('Mbps')) {
-            hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight}`;
-          }
-          hud.style.color = '#10b981';
-        } else {
-          hud.textContent = `트랙 수신됨(${t.readyState}) - 디코딩 대기 중...`;
-          hud.style.color = '#f59e0b';
-          videoEl.play().catch(() => {});
-        }
-      }, 1000);
-    }
-
-    function attachRemoteVideo(remoteStream) {
-      const videoEl = document.getElementById('remoteVideo');
-      videoEl.srcObject = remoteStream;
-      videoEl.muted = true;
-      document.getElementById('btnDisconnectView').disabled = false;
-      startRemoteStatsMonitor(videoEl, remoteStream);
-
-      remoteStream.onaddtrack = () => {
-        videoEl.srcObject = remoteStream;
-        videoEl.play().catch(() => {});
-      };
-
-      videoEl.play().then(() => {
-        setStatus('실시간 초고화질 영상 수신 중!', 'ok');
-        if (!renderLoopStarted) {
-          renderLoopStarted = true;
-          startRenderLoop();
-        }
-      }).catch(() => {
-        setStatus('영상 재생 대기 - 화면을 클릭하세요', 'warn');
-      });
-    }
-
     function disconnectViewer() {
       clearInterval(statsTimer);
+      resetWebCodecsDecoder();
       if (currentCall) {
         try { currentCall.close(); } catch (e) {}
         currentCall = null;
@@ -1059,30 +1116,22 @@
       const videoEl = document.getElementById('remoteVideo');
       videoEl.pause();
       videoEl.srcObject = null;
+      const canvas = document.getElementById('remoteCanvas');
+      canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+
       document.getElementById('btnDisconnectView').disabled = true;
       document.getElementById('viewHud').textContent = '연결 종료됨';
       document.getElementById('netInfo').textContent = '경로: 종료됨';
       setStatus('카메라 연결을 종료했습니다.', 'warn');
     }
 
-    function unmuteRemoteVideo() {
+    function unmuteRemoteAudio() {
+      const audioEl = document.getElementById('remoteAudio');
       const videoEl = document.getElementById('remoteVideo');
+      audioEl.muted = false;
+      audioEl.play().catch(() => {});
       videoEl.muted = false;
       videoEl.play().catch(() => {});
-    }
-
-    function createDummyViewerStream(audioStream) {
-      const canvas = document.createElement('canvas');
-      canvas.width = 16;
-      canvas.height = 16;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, 16, 16);
-      const dummyVideoStream = canvas.captureStream(1);
-      const combined = new MediaStream();
-      dummyVideoStream.getVideoTracks().forEach(t => combined.addTrack(t));
-      audioStream.getAudioTracks().forEach(t => combined.addTrack(t));
-      return combined;
     }
 
     function createSilentAudioStream() {
@@ -1099,6 +1148,20 @@
       return dst.stream;
     }
 
+    function createDummyViewerStream(audioStream) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 16, 16);
+      const dummyVideoStream = canvas.captureStream(1);
+      const combined = new MediaStream();
+      dummyVideoStream.getVideoTracks().forEach(t => combined.addTrack(t));
+      audioStream.getAudioTracks().forEach(t => combined.addTrack(t));
+      return combined;
+    }
+
     async function connectToCamera() {
       const targetId = document.getElementById('targetCamId').value.trim();
       if (!targetId) return alert('접속할 카메라 ID를 입력하세요.');
@@ -1110,18 +1173,45 @@
       if (dataConn) {
         try { dataConn.close(); } catch (e) {}
       }
+      resetWebCodecsDecoder();
+      recvBytesWindow = 0;
+      recvFramesWindow = 0;
+      lastViewStatsTime = performance.now();
+      useLegacyFallback = false;
+
+      document.getElementById('remoteCanvas').classList.remove('hidden');
+      document.getElementById('remoteVideo').classList.add('hidden');
+      document.getElementById('btnDisconnectView').disabled = false;
 
       setStatus('카메라(' + targetId + ') 연결 시도 중...', 'warn');
-      document.getElementById('viewHud').textContent = '시그널링 및 스트림 요청 중...';
+      document.getElementById('viewHud').textContent = 'WebCodecs 고속 채널 연결 중...';
 
-      // 제어 채널은 netInfo를 덮어쓰지 않고 statusText만 살짝 알림
-      dataConn = peer.connect(targetId, { reliable: true });
+      // 고속 바이너리 프레임 수신용 DataChannel 연결
+      dataConn = peer.connect(targetId, { reliable: true, serialization: 'raw' });
       dataConn.on('open', () => {
-        if (!currentCall || !currentCall.peerConnection || currentCall.peerConnection.iceConnectionState !== 'connected') {
-          setStatus('제어 채널 연결됨 - 영상 협상 중...', 'warn');
+        if (dataConn.peerConnection) monitorIceState(dataConn.peerConnection);
+        dataConn.send({ cmd: 'request_keyframe' });
+      });
+
+      dataConn.on('data', (data) => {
+        if (data instanceof ArrayBuffer) {
+          handleIncomingBinaryPacket(data);
+          return;
+        }
+        if (data && typeof data === 'object' && data.cmd === 'codec_info') {
+          window._remoteCodec = data.codec || 'avc1.640028';
+          if (!data.webcodecs) {
+            // 송출 기기(예: 구형 iOS Safari)가 WebCodecs 미지원일 경우 기본 비디오 트랙 폴백
+            useLegacyFallback = true;
+            document.getElementById('remoteCanvas').classList.add('hidden');
+            document.getElementById('remoteVideo').classList.remove('hidden');
+          } else {
+            dataConn.send({ cmd: 'request_keyframe' });
+          }
         }
       });
 
+      // 양방향 음성(PTT) 및 폴백 비디오용 미디어 콜
       let audioOnlyStream;
       try {
         audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -1131,15 +1221,27 @@
       }
 
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
-
-      const call = peer.call(targetId, outgoingStream, {
-        sdpTransform: (sdp) => window.__optimizeSdpGlobal(sdp)
-      });
+      const call = peer.call(targetId, outgoingStream);
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
       monitorIceState(call.peerConnection);
 
-      call.on('stream', (remoteStream) => attachRemoteVideo(remoteStream));
+      call.on('stream', (remoteStream) => {
+        const audioEl = document.getElementById('remoteAudio');
+        audioEl.srcObject = remoteStream;
+        audioEl.play().catch(() => {});
+
+        if (remoteStream.getVideoTracks().length > 0) {
+          useLegacyFallback = true;
+          document.getElementById('remoteCanvas').classList.add('hidden');
+          const videoEl = document.getElementById('remoteVideo');
+          videoEl.classList.remove('hidden');
+          videoEl.srcObject = remoteStream;
+          videoEl.play().catch(() => {});
+          startLegacyStatsMonitor(videoEl);
+        }
+      });
+
       call.on('close', () => {
         document.getElementById('btnDisconnectView').disabled = true;
         setStatus('연결이 종료되었습니다.', 'err');
@@ -1147,9 +1249,40 @@
       call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
     }
 
+    function startLegacyStatsMonitor(videoEl) {
+      clearInterval(statsTimer);
+      window._lastBytes = 0;
+      window._lastFrames = 0;
+      window._lastStatsTime = 0;
+      statsTimer = setInterval(() => {
+        if (!useLegacyFallback) return clearInterval(statsTimer);
+        const hud = document.getElementById('viewHud');
+        if (videoEl.videoWidth > 0 && currentCall && currentCall.peerConnection) {
+          currentCall.peerConnection.getStats(null).then(stats => {
+            stats.forEach(report => {
+              if (report.type === 'inbound-rtp' && report.kind === 'video' && report.bytesReceived) {
+                const now = report.timestamp;
+                const frames = report.framesDecoded || 0;
+                if (window._lastBytes && window._lastStatsTime && now > window._lastStatsTime) {
+                  const dt = (now - window._lastStatsTime) / 1000;
+                  const mbps = (((report.bytesReceived - window._lastBytes) * 8) / dt / 1000000).toFixed(2);
+                  const fps = window._lastFrames ? Math.round((frames - window._lastFrames) / dt) : '-';
+                  hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} | ${fps}fps | ${mbps} Mbps (WebRTC)`;
+                  hud.style.color = '#10b981';
+                }
+                window._lastBytes = report.bytesReceived;
+                window._lastFrames = frames;
+                window._lastStatsTime = now;
+              }
+            });
+          }).catch(() => {});
+        }
+      }, 1000);
+    }
+
     function sendCommand(cmd) {
       if (dataConn && dataConn.open) dataConn.send({ cmd });
-      else alert('카메라와 먼저 연결하세요.');
+      else if (cmd !== 'request_keyframe') alert('카메라와 먼저 연결하세요.');
     }
 
     function startTalk() {
@@ -1203,26 +1336,31 @@
       const btn = document.getElementById('btnNight');
       btn.classList.toggle('btn-active', nightEnabled);
       btn.textContent = nightEnabled ? '🌃 야간보정 ON' : '🌃 야간보정 OFF';
-      document.getElementById('remoteVideo').style.filter = nightEnabled ? 'brightness(2.1) contrast(1.35) saturate(0.6)' : 'none';
+      const filterStr = nightEnabled ? 'brightness(2.1) contrast(1.35) saturate(0.6)' : 'none';
+      document.getElementById('remoteCanvas').style.filter = filterStr;
+      document.getElementById('remoteVideo').style.filter = filterStr;
     }
 
     let lastAiTime = 0;
     async function startRenderLoop() {
-      const video = document.getElementById('remoteVideo');
+      const sourceEl = () => useLegacyFallback ? document.getElementById('remoteVideo') : document.getElementById('remoteCanvas');
       const canvas = document.getElementById('overlayCanvas');
       const ctx = canvas.getContext('2d');
 
       async function frame(now) {
-        if (video.readyState >= 2) {
-          if (canvas.width !== video.videoWidth) {
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
+        const src = sourceEl();
+        const w = useLegacyFallback ? src.videoWidth : src.width;
+        const h = useLegacyFallback ? src.videoHeight : src.height;
+        if (w > 0 && h > 0) {
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
           }
           ctx.clearRect(0, 0, canvas.width, canvas.height);
 
           if (aiEnabled && cocoModel && now - lastAiTime > 450) {
             lastAiTime = now;
-            const predictions = await cocoModel.detect(video);
+            const predictions = await cocoModel.detect(src);
             predictions.forEach(p => {
               if (p.score > 0.55) {
                 ctx.strokeStyle = '#10b981';
@@ -1295,8 +1433,15 @@
     }
 
     function startRecording(label, mode) {
-      const stream = document.getElementById('remoteVideo').srcObject;
+      let stream = null;
+      if (useLegacyFallback) {
+        stream = document.getElementById('remoteVideo').srcObject;
+      } else {
+        const canvas = document.getElementById('remoteCanvas');
+        if (canvas.width > 0) stream = canvas.captureStream(24);
+      }
       if (!stream) return alert('수신 중인 영상이 없습니다.');
+
       recordedChunks = [];
       const mimeType = getSupportedMimeType();
       try {
@@ -1316,12 +1461,14 @@
     }
 
     function takeSnapshot() {
-      const video = document.getElementById('remoteVideo');
-      if (!video.videoWidth) return;
+      const src = useLegacyFallback ? document.getElementById('remoteVideo') : document.getElementById('remoteCanvas');
+      const w = useLegacyFallback ? src.videoWidth : src.width;
+      const h = useLegacyFallback ? src.videoHeight : src.height;
+      if (!w || !h) return;
       const c = document.createElement('canvas');
-      c.width = video.videoWidth;
-      c.height = video.videoHeight;
-      c.getContext('2d').drawImage(video, 0, 0);
+      c.width = w;
+      c.height = h;
+      c.getContext('2d').drawImage(src, 0, 0);
       const a = document.createElement('a');
       a.href = c.toDataURL('image/jpeg', 0.92);
       a.download = `homecam_${Date.now()}.jpg`;
