@@ -66,11 +66,11 @@
 <body>
   <div id="torchOverlay"></div>
   <div id="oledOverlay" class="hidden" onclick="toggleOled(false)">
-    <p style="font-size:0.9rem;">24시간 초절전 모드 작동 중 (화면을 탭하면 복귀)</p>
+    <p style="font-size:0.9rem;">절전 모드 작동 중 (화면을 탭하면 복귀)</p>
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.6 LOW-LATENCY</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.2 AUTH+24H</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -110,7 +110,7 @@
     </div>
 
     <div class="status-bar">
-      <div><span id="statusDot" class="dot warn"></span><span id="statusText">카메라 ID와 비밀번호를 설정해 주세요.</span></div>
+      <div><span id="statusDot" class="dot warn"></span><span id="statusText">초기화 중...</span></div>
       <div style="display:flex; align-items:center; gap:6px;">
         <span id="turnBadge" style="font-size:0.72rem; color:var(--muted);">대기</span>
         <span id="netInfo" style="font-size:0.74rem; color:#38bdf8; font-weight:600;">경로: 대기</span>
@@ -120,26 +120,6 @@
 
     <!-- 카메라 모드 -->
     <section id="camSection" class="card flex-col">
-      <div class="auth-box">
-        <div class="row">
-          <div class="col">
-            <label>내 카메라 ID (직접 설정, 영문/숫자/-/_)</label>
-            <input id="myCamId" type="text" placeholder="예: myhome-room1" autocomplete="username" />
-          </div>
-          <div class="col">
-            <label>접속 비밀번호 (4자 이상 직접 설정)</label>
-            <input id="myCamPass" type="password" placeholder="비밀번호 입력" autocomplete="new-password" />
-          </div>
-        </div>
-        <div class="row" style="justify-content:space-between;">
-          <span class="auth-hint">🔐 ID와 비밀번호는 이 기기에 저장되며, 인증 통과한 뷰어만 영상·음성·제어가 허용됩니다.</span>
-          <div style="display:flex; gap:6px;">
-            <button class="btn-success" style="padding:7px 12px; font-size:0.8rem;" onclick="saveCamCredentials()">💾 ID/비번 저장 & 등록</button>
-            <button class="btn-secondary" style="padding:7px 12px; font-size:0.8rem;" onclick="copyShareLink()">🔗 접속 링크 복사</button>
-          </div>
-        </div>
-      </div>
-
       <div class="row">
         <div class="col">
           <label>해상도</label>
@@ -175,7 +155,27 @@
         </div>
       </div>
 
-      <div id="camVideoWrap" class="video-wrap">
+      <div class="auth-box">
+        <div class="row">
+          <div class="col">
+            <label>내 카메라 ID (직접 설정, 영문/숫자/-/_)</label>
+            <input id="myCamId" type="text" placeholder="예: myhome-cam1" autocomplete="username" />
+          </div>
+          <div class="col">
+            <label>접속 비밀번호 (4자 이상 직접 설정)</label>
+            <input id="myCamPass" type="password" placeholder="비밀번호 입력" autocomplete="new-password" />
+          </div>
+        </div>
+        <div class="row" style="justify-content:space-between;">
+          <span class="auth-hint">🔐 ID·비밀번호는 이 기기에 저장되며, 인증 통과한 뷰어만 접속할 수 있습니다.</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn-success" style="padding:7px 12px; font-size:0.8rem;" onclick="saveCamCredentials()">💾 ID/비번 저장 & 등록</button>
+            <button class="btn-secondary" style="padding:7px 12px; font-size:0.8rem;" onclick="copyShareLink()">🔗 접속 링크 복사</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="video-wrap">
         <video id="localVideo" autoplay playsinline muted></video>
         <div id="camHud" class="video-hud">카메라 대기 중</div>
       </div>
@@ -242,7 +242,7 @@
     <!-- 플레이백 보관함 -->
     <section id="playbackSection" class="card hidden">
       <div class="row" style="justify-content:space-between; margin-bottom:10px;">
-        <strong>🎞️ 녹화된 이벤트 / 플레이백 (최근 30개 자동 보관)</strong>
+        <strong>🎞️ 녹화된 이벤트 / 플레이백</strong>
         <button class="btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="clearClips()">전체 삭제</button>
       </div>
       <video id="playbackPlayer" controls playsinline style="width:100%; border-radius:8px; background:#000; margin-bottom:10px;" class="hidden"></video>
@@ -266,10 +266,8 @@
     let statsTimer = null;
     let watchdogTimer = null;
     let turnRefreshTimer = null;
-    let viewerAudioCtx = null;
-    let currentPlaybackUrl = null;
 
-    // 인증 및 브루트포스 방어 상태
+    // 사용자 지정 ID/비밀번호 인증 및 브루트포스 방어 상태
     let activeCamAuthHash = '';
     let authFailCount = 0;
     let authLockUntil = 0;
@@ -282,7 +280,6 @@
     let forceNextKeyFrame = true;
     let activeEncoderCodec = '';
     let activeEncoderConfig = null;
-    let lastEncoderDescription = null;
     let currentAbrBitrate = 2500000;
     let congestionStreak = 0;
     let lastAbrAdjustTime = 0;
@@ -290,8 +287,6 @@
     let sentBytesWindow = 0;
     let sentFramesWindow = 0;
     let lastCamStatsTime = 0;
-    let frameSeq = 0;
-    let lastIdleModeState = null;
 
     // WebCodecs 수신 디코딩 상태
     let videoDecoder = null;
@@ -319,11 +314,9 @@
     let autoRecCooldown = false;
     let torchOn = false;
 
+    // SCTP/UDP 단편화 손실 방지를 위한 13KB 패킷 분할 상한
     const CHUNK_PAYLOAD_MAX = 13000;
-    const MAX_BUFFERED_AMOUNT = 1024 * 96;
-    const REASSEMBLY_MAX_AGE_MS = 2000;
-    const MAX_STORED_CLIPS = 30;
-    const NIGHT_FILTER_CSS = 'brightness(2.1) contrast(1.35) saturate(0.6)';
+    const MAX_BUFFERED_AMOUNT = 1024 * 384; // 384KB 초과 시 즉시 스킵 및 ABR 동작
 
     const urlParams = new URLSearchParams(window.location.search);
     const paramCamId = urlParams.get('id');
@@ -351,7 +344,8 @@
       }
     }
 
-    // ================= 사용자 지정 ID/비밀번호 해시 및 검증 =================
+
+    // ================= 사용자 지정 ID/비밀번호 인증 =================
     async function sha256Hex(str) {
       const encoder = new TextEncoder();
       const data = encoder.encode(str);
@@ -359,7 +353,6 @@
         const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
         return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
       }
-      // 비-HTTPS 로컬 테스트용 경량 폴백 해시
       let h1 = 0xdeadbeef ^ data.length, h2 = 0x41c6ce57 ^ data.length;
       for (let i = 0; i < data.length; i++) {
         h1 = Math.imul(h1 ^ data[i], 2654435761);
@@ -379,12 +372,12 @@
     }
 
     async function derivePeerBrokerId(customId) {
-      const hash = await sha256Hex('homecam-v54-peer::' + customId);
+      const hash = await sha256Hex('homecam-v52-peer::' + customId);
       return 'hc-' + hash.slice(0, 24);
     }
 
     async function deriveAuthToken(customId, password) {
-      return await sha256Hex('homecam-v54-auth::' + customId + '::' + password);
+      return await sha256Hex('homecam-v52-auth::' + customId + '::' + password);
     }
 
     function loadSavedAuthInputs() {
@@ -443,7 +436,48 @@
       return false;
     }
 
-    // ================= TURN 설정 =================
+    // ================= 24시간 끊김 방지 (TURN 12시간 자동갱신 + 30초 Watchdog) =================
+    function startTurnAutoRefresh() {
+      clearInterval(turnRefreshTimer);
+      turnRefreshTimer = setInterval(() => {
+        const keyId = localStorage.getItem('cf_turn_key_id');
+        const token = localStorage.getItem('cf_turn_api_token');
+        if (!keyId || !token) return;
+        const hasActiveViewer = !!(dataConn && dataConn.open) || !!(streamConn && streamConn.open);
+        if (!hasActiveViewer && peer && !peer.destroyed) {
+          initPeer();
+        }
+      }, 12 * 60 * 60 * 1000);
+    }
+
+    function startSignalingWatchdog() {
+      clearInterval(watchdogTimer);
+      watchdogTimer = setInterval(() => {
+        if (isCameraStoppedByUser) return;
+        const isCamMode = !document.getElementById('camSection').classList.contains('hidden');
+        if (isCamMode && !activeCamAuthHash) return;
+        if (!peer || peer.destroyed) {
+          initPeer();
+          return;
+        }
+        if (peer.disconnected) {
+          try {
+            peer.reconnect();
+          } catch (e) {
+            initPeer();
+          }
+        }
+      }, 30000);
+    }
+
+    async function requestScreenWakeLock() {
+      if (!('wakeLock' in navigator) || wakeLock) return;
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } catch (e) {}
+    }
+
     function loadTurnInputs() {
       document.getElementById('inputCfKeyId').value = localStorage.getItem('cf_turn_key_id') || '';
       document.getElementById('inputCfToken').value = localStorage.getItem('cf_turn_api_token') || '';
@@ -537,41 +571,6 @@
       return builtInServers;
     }
 
-    // 24시간 운영 시 TURN 자격 증명(TTL 24h) 만료 방지를 위한 12시간 주기 자동 갱신
-    function startTurnAutoRefresh() {
-      clearInterval(turnRefreshTimer);
-      turnRefreshTimer = setInterval(() => {
-        const keyId = localStorage.getItem('cf_turn_key_id');
-        const token = localStorage.getItem('cf_turn_api_token');
-        if (!keyId || !token) return;
-        const hasActiveViewer = !!(dataConn && dataConn.open) || !!(streamConn && streamConn.open);
-        if (!hasActiveViewer && peer && !peer.destroyed) {
-          initPeer();
-        }
-      }, 12 * 60 * 60 * 1000);
-    }
-
-    // 시그널링 서버 무음 단절 감지 Watchdog (30초 주기)
-    function startSignalingWatchdog() {
-      clearInterval(watchdogTimer);
-      watchdogTimer = setInterval(() => {
-        if (isCameraStoppedByUser) return;
-        const isCamMode = !document.getElementById('camSection').classList.contains('hidden');
-        if (isCamMode && !activeCamAuthHash) return;
-        if (!peer || peer.destroyed) {
-          initPeer();
-          return;
-        }
-        if (peer.disconnected) {
-          try {
-            peer.reconnect();
-          } catch (e) {
-            initPeer();
-          }
-        }
-      }, 30000);
-    }
-
     function monitorIceState(pc) {
       if (!pc) return;
       const updatePathBadge = async () => {
@@ -591,7 +590,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 암호화 인증 완료 (${pathType} · v5.6)`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · v5.2 AUTH+24H)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -622,17 +621,11 @@
       });
     }
 
-    function hasConnectedViewer() {
-      return Boolean((dataConn && dataConn.open) || (streamConn && streamConn.open));
-    }
-
-    // ================= WebCodecs 송출 엔진 (AVCC 표준 + iOS Safari 하이브리드 + 대기 절전) =================
+    // ================= WebCodecs 송출 엔진 (카메라 모드: Chrome + iOS Safari 하이브리드) =================
     function stopWebCodecsEncoder() {
       encodeLoopActive = false;
       activeEncoderCodec = '';
       activeEncoderConfig = null;
-      lastEncoderDescription = null;
-      lastIdleModeState = null;
       if (frameReader) {
         try { frameReader.cancel(); } catch (e) {}
         frameReader = null;
@@ -651,10 +644,10 @@
 
     async function selectSupportedEncoderConfig(width, height, bitrate, framerate) {
       const candidates = [
-        'avc1.64001f',
-        'avc1.640028',
-        'avc1.4d401f',
-        'avc1.42E01F',
+        'avc1.64001f', // H.264 High Profile L3.1
+        'avc1.640028', // H.264 High Profile L4.0
+        'avc1.4d401f', // H.264 Main Profile
+        'avc1.42E01F', // H.264 Baseline (iOS Safari 하드웨어 인코더 호환성 최상)
         'vp8'
       ];
       for (const codec of candidates) {
@@ -665,7 +658,8 @@
           bitrate,
           framerate,
           hardwareAcceleration: 'prefer-hardware',
-          latencyMode: 'realtime'
+          latencyMode: 'realtime',
+          avc: codec.startsWith('avc1') ? { format: 'annexb' } : undefined
         };
         try {
           const support = await VideoEncoder.isConfigSupported(cfg);
@@ -677,13 +671,9 @@
       return null;
     }
 
-    function nextFrameSequenceId() {
-      frameSeq = (frameSeq + 1) % 0xFFFFFFFF;
-      return frameSeq;
-    }
-
+    // 바이너리 패킷 포맷: [magic(1)=0xF5][flags(1: bit0=key, bit1=config)][frameId(4)][chunkIdx(2)][totalChunks(2)][timestampUs(8)][payload...]
     function sendEncodedChunkPacketized(chunk, metadata, frameId) {
-      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
+      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
       if (!targetConn || !targetConn.open || !targetConn.dataChannel) return;
       const dc = targetConn.dataChannel;
 
@@ -692,10 +682,7 @@
 
       let descBytes = null;
       if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
-        lastEncoderDescription = new Uint8Array(metadata.decoderConfig.description).slice();
-        descBytes = lastEncoderDescription;
-      } else if (chunk.type === 'key' && lastEncoderDescription) {
-        descBytes = lastEncoderDescription;
+        descBytes = new Uint8Array(metadata.decoderConfig.description);
       }
 
       let fullPayload;
@@ -789,7 +776,7 @@
       activeEncoderCodec = encConfig.codec;
       const hasTrackProcessor = typeof MediaStreamTrackProcessor !== 'undefined';
       encoderLabel = (encConfig.codec.startsWith('avc1') ? 'H264' : encConfig.codec.toUpperCase()) + (hasTrackProcessor ? '' : '-iOS');
-      frameSeq = 0;
+      let frameSeq = 0;
       forceNextKeyFrame = true;
       sentBytesWindow = 0;
       sentFramesWindow = 0;
@@ -797,7 +784,7 @@
 
       videoEncoder = new VideoEncoder({
         output: (chunk, metadata) => {
-          sendEncodedChunkPacketized(chunk, metadata, nextFrameSequenceId());
+          sendEncodedChunkPacketized(chunk, metadata, frameSeq++);
         },
         error: (err) => {
           console.error('VideoEncoder 오류:', err);
@@ -808,12 +795,11 @@
       sendCodecInfoToViewer();
 
       encodeLoopActive = true;
-      const keyInterval = Math.max(15, targetFps);
+      const keyInterval = Math.max(15, targetFps); // 1초마다 키프레임 삽입
       let localFrameCounter = 0;
-      let lastIdleEncodeTime = 0;
 
       const processSingleVideoFrame = (frame) => {
-        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
+        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
         const dcReady = activeConn && activeConn.open && activeConn.dataChannel;
         if (!dcReady || !videoEncoder || videoEncoder.state !== 'configured') {
           frame.close();
@@ -854,6 +840,7 @@
       };
 
       if (hasTrackProcessor) {
+        // Chrome / Android / Desktop 고속 경로
         const processor = new MediaStreamTrackProcessor({ track: videoTrack });
         frameReader = processor.readable.getReader();
         (async () => {
@@ -861,17 +848,6 @@
             while (encodeLoopActive) {
               const { value: frame, done } = await frameReader.read();
               if (done || !frame) break;
-              if (!hasConnectedViewer()) {
-                const now = performance.now();
-                if (now - lastIdleEncodeTime >= 2000) {
-                  const facingLabel = currentFacing === 'user' ? '전면' : '후면';
-                  document.getElementById('camHud').textContent =
-                    `${facingLabel} ${width}x${height} | 24H 대기 절전 모드 (뷰어 접속 시 즉시 송출)`;
-                  lastIdleEncodeTime = now;
-                }
-                frame.close();
-                continue;
-              }
               processSingleVideoFrame(frame);
             }
           } catch (e) {
@@ -879,33 +855,18 @@
           }
         })();
       } else {
+        // iOS Safari 전용 경로: <video> 엘리먼트에서 직접 VideoFrame 생성
         const localVideo = document.getElementById('localVideo');
-        const activeIntervalMs = Math.max(16, Math.round(1000 / targetFps));
+        const intervalMs = Math.max(16, Math.round(1000 / targetFps));
         const captureTick = () => {
           if (!encodeLoopActive) return;
-          const viewerConnected = hasConnectedViewer();
-          if (lastIdleModeState !== viewerConnected) {
-            lastIdleModeState = viewerConnected;
-            if (viewerConnected) {
-              forceNextKeyFrame = true;
-              sendCodecInfoToViewer();
-            }
-          }
-          if (viewerConnected && localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
+          if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
             try {
               const vf = new VideoFrame(localVideo, { timestamp: Math.round(performance.now() * 1000) });
               processSingleVideoFrame(vf);
             } catch (e) {}
-          } else if (!viewerConnected) {
-            const now = performance.now();
-            if (now - lastCamStatsTime >= 2000) {
-              const facingLabel = currentFacing === 'user' ? '전면' : '후면';
-              document.getElementById('camHud').textContent =
-                `${facingLabel} ${width}x${height} | 24H 대기 절전 모드 (뷰어 접속 시 즉시 송출)`;
-              lastCamStatsTime = now;
-            }
           }
-          fallbackCaptureTimer = setTimeout(captureTick, viewerConnected ? activeIntervalMs : 500);
+          fallbackCaptureTimer = setTimeout(captureTick, intervalMs);
         };
         captureTick();
       }
@@ -913,7 +874,7 @@
       return true;
     }
 
-    // ================= WebCodecs 수신 디코딩 엔진 =================
+    // ================= WebCodecs 수신 디코딩 엔진 (뷰어 모드) =================
     function resetWebCodecsDecoder() {
       decoderConfigured = false;
       waitingForKeyFrame = true;
@@ -948,15 +909,7 @@
             canvas.width = videoFrame.displayWidth;
             canvas.height = videoFrame.displayHeight;
           }
-          // 야간보정 ON일 때만 ctx.filter 적용 (OFF 시 GPU 가속 유지 및 저지연 렌더링)
-          if (nightEnabled) {
-            ctx.save();
-            ctx.filter = NIGHT_FILTER_CSS;
-            ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
-            ctx.restore();
-          } else {
-            ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
-          }
+          ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
           videoFrame.close();
 
           recvFramesWindow++;
@@ -982,31 +935,10 @@
       decoderConfigured = true;
     }
 
-    function pruneStaleReassemblyEntries(nowMs) {
-      let purged = 0;
-      for (const [k, v] of reassemblyMap.entries()) {
-        if (nowMs - v.ts > REASSEMBLY_MAX_AGE_MS) {
-          reassemblyMap.delete(k);
-          purged++;
-        }
-      }
-      if (purged > 0) {
-        droppedFrameStreak += purged;
-        if (droppedFrameStreak >= 2) {
-          waitingForKeyFrame = true;
-          requestKeyFrameThrottled();
-          droppedFrameStreak = 0;
-        }
-      }
-    }
-
     function handleIncomingBinaryPacket(buf) {
       if (!(buf instanceof ArrayBuffer) || buf.byteLength < 18) return false;
       const view = new DataView(buf);
       if (view.getUint8(0) !== 0xF5) return false;
-
-      const nowMs = performance.now();
-      pruneStaleReassemblyEntries(nowMs);
 
       recvBytesWindow += buf.byteLength;
 
@@ -1025,8 +957,9 @@
       } else {
         let entry = reassemblyMap.get(frameId);
         if (!entry) {
-          entry = { chunks: new Array(totalChunks), received: 0, ts: nowMs };
+          entry = { chunks: new Array(totalChunks), received: 0, ts: performance.now() };
           reassemblyMap.set(frameId, entry);
+          // 유실된 미완성 프레임 정리 및 연속 유실 시 즉시 키프레임 요청
           if (reassemblyMap.size > 4) {
             const oldestKey = reassemblyMap.keys().next().value;
             reassemblyMap.delete(oldestKey);
@@ -1080,16 +1013,6 @@
         requestKeyFrameThrottled();
         return true;
       }
-
-      // 디코더 대기열이 2프레임 초과로 밀리면 즉시 스킵하고 최신 키프레임으로 점프 (지연 누적 방지)
-      if (videoDecoder && videoDecoder.decodeQueueSize > 2) {
-        if (!isKey) {
-          waitingForKeyFrame = true;
-          requestKeyFrameThrottled();
-          return true;
-        }
-      }
-
       if (isKey) waitingForKeyFrame = false;
 
       try {
@@ -1122,7 +1045,7 @@
         if (canvas.width > 0) {
           hud.textContent = `LIVE ${canvas.width}x${canvas.height} | ${fps}fps | ${mbps} Mbps (WebCodecs)`;
           hud.style.color = fps > 0 ? '#10b981' : '#f59e0b';
-          if (fps > 0) setStatus('실시간 암호화 스트리밍 수신 중!', 'ok');
+          if (fps > 0) setStatus('실시간 고속 스트리밍 수신 중!', 'ok');
         }
         recvBytesWindow = 0;
         recvFramesWindow = 0;
@@ -1157,7 +1080,7 @@
         const pass = localStorage.getItem('homecam_custom_pass') || document.getElementById('myCamPass').value;
 
         if (!validateCustomId(customId) || !pass || pass.length < 4) {
-          setStatus('카메라 ID와 비밀번호(4자 이상) 입력 후 [💾 저장 & 등록]을 누르세요.', 'warn');
+          setStatus('카메라 ID와 비밀번호(4자 이상) 입력 후 [💾 ID/비번 저장 & 등록]을 누르세요.', 'warn');
           return;
         }
         displayCamId = customId;
@@ -1199,7 +1122,7 @@
         }
       });
 
-      // 오디오(양방향 음성) + 폴백 비디오용 미디어 콜 (반드시 인증 토큰 검증)
+      // 오디오(양방향 음성) + 폴백 비디오용 미디어 채널 (인증 필수)
       peer.on('call', async (call) => {
         if (isCameraStoppedByUser || !verifyIncomingAuth(call.metadata)) {
           try { call.close(); } catch (e) {}
@@ -1230,7 +1153,7 @@
         });
       });
 
-      // 데이터 채널 수신 (제어 + 비디오 스트림 모두 인증 토큰 검증 후에만 허용)
+      // 데이터 채널 수신 (제어용 reliable + 비디오 스트리밍용 unreliable 모두 인증 필수)
       peer.on('connection', (conn) => {
         const isAuthed = verifyIncomingAuth(conn.metadata);
         if (!isAuthed) {
@@ -1317,14 +1240,6 @@
       initPeer();
     }
 
-    async function requestScreenWakeLock() {
-      if (!('wakeLock' in navigator) || wakeLock) return;
-      try {
-        wakeLock = await navigator.wakeLock.request('screen');
-        wakeLock.addEventListener('release', () => { wakeLock = null; });
-      } catch (e) {}
-    }
-
     async function startCamera() {
       if (!activeCamAuthHash) {
         return alert('먼저 상단에서 [내 카메라 ID]와 [접속 비밀번호]를 입력하고 [💾 ID/비번 저장 & 등록]을 눌러주세요.');
@@ -1373,6 +1288,7 @@
         document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
         document.getElementById('camHud').textContent = `${facingLabel} ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps 준비됨`;
 
+        // WebCodecs 직접 인코딩 파이프라인 가동 (Chrome + iOS Safari 지원)
         await startWebCodecsEncoder(vTrack);
         forceNextKeyFrame = true;
         sendCodecInfoToViewer();
@@ -1439,31 +1355,11 @@
     function copyShareLink() {
       const id = normalizeCustomId(localStorage.getItem('homecam_custom_id') || document.getElementById('myCamId').value);
       if (!validateCustomId(id)) return alert('먼저 카메라 ID를 저장해 주세요.');
-      // 보안상 비밀번호는 URL 링크에 포함하지 않음
       const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
-      navigator.clipboard.writeText(url).then(() => {
-        alert('뷰어 접속 링크 복사 완료! (비밀번호는 직접 입력)\n' + url);
-      });
+      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료! (비밀번호는 직접 입력)\n' + url));
     }
 
-    function toggleOled(show) {
-      document.getElementById('oledOverlay').classList.toggle('hidden', !show);
-      const localVideo = document.getElementById('localVideo');
-      const camWrap = document.getElementById('camVideoWrap');
-      if (show) {
-        camWrap.style.opacity = '0.01';
-        if (typeof MediaStreamTrackProcessor !== 'undefined' && localStream) {
-          localVideo.pause();
-        }
-      } else {
-        camWrap.style.opacity = '1';
-        if (localStream) {
-          localVideo.play().catch(() => {});
-        }
-        requestScreenWakeLock();
-      }
-    }
-
+    // 백그라운드 복귀 시 카메라 트랙·WakeLock·시그널링 자동 복구
     document.addEventListener('visibilitychange', async () => {
       if (document.visibilityState !== 'visible') return;
       await requestScreenWakeLock();
@@ -1483,6 +1379,17 @@
         try { peer.reconnect(); } catch (e) { initPeer(); }
       }
     });
+
+    function toggleOled(show) {
+      document.getElementById('oledOverlay').classList.toggle('hidden', !show);
+      const localVideo = document.getElementById('localVideo');
+      // iOS Safari에서는 video 태그를 pause하면 VideoFrame 캡처도 멈추므로,
+      // MediaStreamTrackProcessor가 있을 때만 로컬 프리뷰 GPU 렌더링을 일시정지해 발열 절감
+      if (typeof MediaStreamTrackProcessor !== 'undefined' && localStream) {
+        if (show) localVideo.pause();
+        else localVideo.play().catch(() => {});
+      }
+    }
 
     function applyViewerTransform() {
       const canvasMain = document.getElementById('remoteCanvas');
@@ -1575,13 +1482,6 @@
     }
 
     function unmuteRemoteAudio() {
-      if (!viewerAudioCtx) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) viewerAudioCtx = new AudioCtx();
-      }
-      if (viewerAudioCtx && viewerAudioCtx.state === 'suspended') {
-        viewerAudioCtx.resume().catch(() => {});
-      }
       const audioEl = document.getElementById('remoteAudio');
       const videoEl = document.getElementById('remoteVideo');
       audioEl.muted = false;
@@ -1657,7 +1557,7 @@
       document.getElementById('btnDisconnectView').disabled = false;
 
       setStatus('카메라(' + customId + ') 인증 및 연결 시도 중...', 'warn');
-      document.getElementById('viewHud').textContent = '인증 확인 및 채널 핸드셰이크 중...';
+      document.getElementById('viewHud').textContent = '인증 확인 및 저지연 고속 채널 핸드셰이크 중...';
 
       let controlOpened = false;
       let streamOpened = false;
@@ -1667,7 +1567,7 @@
         }
       };
 
-      // 1. 제어 및 인증 검증용 신뢰성 채널
+      // 1. 제어 및 코덱 협상용 신뢰성 채널
       dataConn = peer.connect(targetBrokerId, {
         label: 'control',
         reliable: true,
@@ -1732,26 +1632,19 @@
       });
 
       // 3. 양방향 음성(PTT) 및 폴백 비디오용 미디어 콜
-      const fallbackStream = createDummyViewerStream(createSilentAudioStream());
-      const call = peer.call(targetBrokerId, fallbackStream, { metadata: { authToken } });
+      let audioOnlyStream;
+      try {
+        audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        audioOnlyStream.getAudioTracks().forEach(t => t.enabled = false);
+      } catch (e) {
+        audioOnlyStream = createSilentAudioStream();
+      }
+
+      const outgoingStream = createDummyViewerStream(audioOnlyStream);
+      const call = peer.call(targetBrokerId, outgoingStream, { metadata: { authToken } });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
       monitorIceState(call.peerConnection);
-
-      navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-        .then((micStream) => {
-          micStream.getAudioTracks().forEach(t => { t.enabled = false; });
-          const micTrack = micStream.getAudioTracks()[0];
-          if (micTrack && call.peerConnection) {
-            const sender = call.peerConnection.getSenders().find(s => s.track && s.track.kind === 'audio');
-            if (sender) sender.replaceTrack(micTrack).catch(() => {});
-          }
-          if (call.localStream) {
-            call.localStream.getAudioTracks().forEach(t => t.stop());
-            if (micTrack) call.localStream.addTrack(micTrack);
-          }
-        })
-        .catch(() => {});
 
       call.on('stream', (remoteStream) => {
         const audioEl = document.getElementById('remoteAudio');
@@ -1772,6 +1665,7 @@
 
       call.on('close', () => {
         document.getElementById('btnDisconnectView').disabled = true;
+        setStatus('연결이 종료되었습니다.', 'err');
       });
       call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
     }
@@ -1863,9 +1757,9 @@
       const btn = document.getElementById('btnNight');
       btn.classList.toggle('btn-active', nightEnabled);
       btn.textContent = nightEnabled ? '🌃 야간보정 ON' : '🌃 야간보정 OFF';
-      // remoteCanvas는 디코더 ctx.filter로 직접 적용하므로 CSS 중복 적용 방지
-      document.getElementById('remoteCanvas').style.filter = 'none';
-      document.getElementById('remoteVideo').style.filter = nightEnabled ? NIGHT_FILTER_CSS : 'none';
+      const filterStr = nightEnabled ? 'brightness(2.1) contrast(1.35) saturate(0.6)' : 'none';
+      document.getElementById('remoteCanvas').style.filter = filterStr;
+      document.getElementById('remoteVideo').style.filter = filterStr;
     }
 
     let lastAiTime = 0;
@@ -1961,36 +1855,19 @@
     }
 
     function startRecording(label, mode) {
-      const combinedStream = new MediaStream();
-
+      let stream = null;
       if (useLegacyFallback) {
-        const srcStream = document.getElementById('remoteVideo').srcObject;
-        if (!srcStream) return alert('수신 중인 영상이 없습니다.');
-        srcStream.getVideoTracks().forEach(t => combinedStream.addTrack(t));
+        stream = document.getElementById('remoteVideo').srcObject;
       } else {
         const canvas = document.getElementById('remoteCanvas');
-        if (!canvas.width) return alert('수신 중인 영상이 없습니다.');
-        const canvasStream = canvas.captureStream(24);
-        canvasStream.getVideoTracks().forEach(t => combinedStream.addTrack(t));
+        if (canvas.width > 0) stream = canvas.captureStream(24);
       }
-
-      const audioEl = document.getElementById('remoteAudio');
-      if (audioEl && audioEl.srcObject) {
-        audioEl.srcObject.getAudioTracks().forEach(t => {
-          if (t.readyState === 'live') combinedStream.addTrack(t);
-        });
-      }
-
-      if (combinedStream.getVideoTracks().length === 0) {
-        return alert('수신 중인 영상 트랙이 없습니다.');
-      }
+      if (!stream) return alert('수신 중인 영상이 없습니다.');
 
       recordedChunks = [];
       const mimeType = getSupportedMimeType();
       try {
-        mediaRecorder = mimeType
-          ? new MediaRecorder(combinedStream, { mimeType })
-          : new MediaRecorder(combinedStream);
+        mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       } catch (e) {
         return alert('이 브라우저는 녹화를 지원하지 않습니다: ' + e.message);
       }
@@ -2013,11 +1890,7 @@
       const c = document.createElement('canvas');
       c.width = w;
       c.height = h;
-      const ctx = c.getContext('2d');
-      if (useLegacyFallback && nightEnabled) {
-        ctx.filter = NIGHT_FILTER_CSS;
-      }
-      ctx.drawImage(src, 0, 0);
+      c.getContext('2d').drawImage(src, 0, 0);
       const a = document.createElement('a');
       a.href = c.toDataURL('image/jpeg', 0.92);
       a.download = `homecam_${Date.now()}.jpg`;
@@ -2029,32 +1902,10 @@
     req.onupgradeneeded = e => e.target.result.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
     req.onsuccess = e => { db = e.target.result; renderClipList(); };
 
-    function pruneOldClipsIfNeeded(store, callback) {
-      const getAllReq = store.getAll();
-      getAllReq.onsuccess = () => {
-        const all = getAllReq.result || [];
-        if (all.length <= MAX_STORED_CLIPS) {
-          if (callback) callback();
-          return;
-        }
-        all.sort((a, b) => (a.id || 0) - (b.id || 0));
-        const toDelete = all.slice(0, all.length - MAX_STORED_CLIPS);
-        for (const item of toDelete) {
-          store.delete(item.id);
-        }
-        if (callback) callback();
-      };
-    }
-
     function saveClipToDB(blob, label) {
-      if (!db) return;
       const tx = db.transaction('clips', 'readwrite');
-      const store = tx.objectStore('clips');
-      store.add({ blob, label, time: new Date().toLocaleString() });
-      tx.oncomplete = () => {
-        const cleanTx = db.transaction('clips', 'readwrite');
-        pruneOldClipsIfNeeded(cleanTx.objectStore('clips'), () => renderClipList());
-      };
+      tx.objectStore('clips').add({ blob, label, time: new Date().toLocaleString() });
+      tx.oncomplete = () => renderClipList();
     }
 
     function renderClipList() {
@@ -2064,48 +1915,21 @@
         const items = e.target.result.reverse();
         document.getElementById('clipCount').textContent = items.length;
         const listEl = document.getElementById('clipList');
-        listEl.textContent = '';
-
-        if (!items.length) {
-          const emptyP = document.createElement('p');
-          emptyP.style.color = 'var(--muted)';
-          emptyP.style.fontSize = '0.85rem';
-          emptyP.textContent = '저장된 녹화 영상이 없습니다.';
-          listEl.appendChild(emptyP);
-          return;
-        }
-
+        listEl.innerHTML = items.length ? '' : '<p style="color:var(--muted); font-size:0.85rem;">저장된 녹화 영상이 없습니다.</p>';
         items.forEach(item => {
           const div = document.createElement('div');
           div.className = 'clip-item';
-
-          const infoSpan = document.createElement('span');
-          const b = document.createElement('b');
-          b.textContent = item.label || '녹화 클립';
-          const br = document.createElement('br');
-          const small = document.createElement('small');
-          small.style.color = 'var(--muted)';
-          small.textContent = item.time || '';
-          infoSpan.appendChild(b);
-          infoSpan.appendChild(br);
-          infoSpan.appendChild(small);
-
+          div.innerHTML = `<span><b>${item.label}</b><br><small style="color:var(--muted)">${item.time}</small></span>`;
           const playBtn = document.createElement('button');
           playBtn.className = 'btn-primary';
           playBtn.style.padding = '5px 10px';
           playBtn.textContent = '재생';
           playBtn.onclick = () => {
             const p = document.getElementById('playbackPlayer');
-            if (currentPlaybackUrl) {
-              URL.revokeObjectURL(currentPlaybackUrl);
-            }
-            currentPlaybackUrl = URL.createObjectURL(item.blob);
-            p.src = currentPlaybackUrl;
+            p.src = URL.createObjectURL(item.blob);
             p.classList.remove('hidden');
             p.play();
           };
-
-          div.appendChild(infoSpan);
           div.appendChild(playBtn);
           listEl.appendChild(div);
         });
@@ -2116,14 +1940,7 @@
       const tx = db.transaction('clips', 'readwrite');
       tx.objectStore('clips').clear();
       tx.oncomplete = () => {
-        if (currentPlaybackUrl) {
-          URL.revokeObjectURL(currentPlaybackUrl);
-          currentPlaybackUrl = null;
-        }
-        const p = document.getElementById('playbackPlayer');
-        p.pause();
-        p.src = '';
-        p.classList.add('hidden');
+        document.getElementById('playbackPlayer').classList.add('hidden');
         renderClipList();
       };
     }
@@ -2132,7 +1949,6 @@
     loadSavedAuthInputs();
     startTurnAutoRefresh();
     startSignalingWatchdog();
-
     if (paramCamId) {
       document.getElementById('targetCamId').value = paramCamId;
       switchMode('view');
