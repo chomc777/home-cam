@@ -68,7 +68,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.0 WEBCODECS-DIRECT</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.0.1 WEBCODECS-DIRECT</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -1042,8 +1042,7 @@
       const id = document.getElementById('myCamId').value;
       if (!id || id.includes('중')) return alert('아직 ID 발급 중입니다.');
       const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
-      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!
-' + url));
+      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!\n' + url));
     }
 
     function toggleOled(show) {
