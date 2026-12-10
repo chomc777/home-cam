@@ -68,7 +68,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.9 ZERO-DROP</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v4.0 UNLOCKED</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -217,6 +217,106 @@
   </main>
 
   <script>
+    // Local + Remote SDP 양방향 비트레이트 족쇄 해제 (RTCPeerConnection 후킹)
+    (function patchPeerConnectionSdp() {
+      const OrigPC = window.RTCPeerConnection;
+      if (!OrigPC || OrigPC._patchedZeroDrop) return;
+
+      function rewriteSdp(sdp, maxKbps = 8000, minKbps = 2500) {
+        if (!sdp) return sdp;
+        let lines = sdp.split('\r\n');
+        let h264High = [];
+        let h264Other = [];
+        let rtxMap = {};
+
+        for (const line of lines) {
+          const m = line.match(/^a=rtpmap:(\d+)\s+H264\//i);
+          if (m) h264Other.push(m[1]);
+        }
+        for (const line of lines) {
+          const m = line.match(/^a=fmtp:(\d+)\s+(.+)/i);
+          if (m) {
+            const pt = m[1];
+            const params = m[2];
+            const aptMatch = params.match(/apt=(\d+)/i);
+            if (aptMatch) {
+              rtxMap[aptMatch[1]] = pt;
+            } else if (h264Other.includes(pt) && /profile-level-id=6400/i.test(params)) {
+              h264High.push(pt);
+            }
+          }
+        }
+
+        const h264Ordered = [...h264High, ...h264Other.filter(p => !h264High.includes(p))];
+        const prioritizedWithRtx = [];
+        for (const pt of h264Ordered) {
+          prioritizedWithRtx.push(pt);
+          if (rtxMap[pt]) prioritizedWithRtx.push(rtxMap[pt]);
+        }
+
+        let out = [];
+        let inVideo = false;
+        for (let i = 0; i < lines.length; i++) {
+          let line = lines[i];
+          if (line.startsWith('m=video')) {
+            inVideo = true;
+            if (prioritizedWithRtx.length > 0) {
+              const parts = line.split(' ');
+              const header = parts.slice(0, 3);
+              const payloads = parts.slice(3);
+              const rest = payloads.filter(p => !prioritizedWithRtx.includes(p));
+              line = [...header, ...prioritizedWithRtx, ...rest].join(' ');
+            }
+            out.push(line);
+            continue;
+          }
+          if (line.startsWith('m=') && !line.startsWith('m=video')) {
+            inVideo = false;
+          }
+          if (inVideo && (line.startsWith('b=AS:') || line.startsWith('b=TIAS:'))) {
+            continue;
+          }
+          if (inVideo && line.startsWith('c=IN')) {
+            out.push(line);
+            out.push(`b=AS:${maxKbps}`);
+            out.push(`b=TIAS:${maxKbps * 1000}`);
+            continue;
+          }
+          if (inVideo && line.startsWith('a=fmtp:')) {
+            const ptMatch = line.match(/^a=fmtp:(\d+)\s+/);
+            if (ptMatch && h264Ordered.includes(ptMatch[1])) {
+              const bitParams = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${Math.max(minKbps, Math.round(maxKbps * 0.65))}`;
+              if (!line.includes('x-google-max-bitrate')) {
+                line = line + (line.endsWith(';') ? '' : ';') + bitParams;
+              }
+            }
+          }
+          out.push(line);
+        }
+        return out.join('\r\n');
+      }
+
+      window._rewriteZeroDropSdp = rewriteSdp;
+
+      const origSetLocal = OrigPC.prototype.setLocalDescription;
+      OrigPC.prototype.setLocalDescription = function(desc) {
+        if (desc && desc.sdp) {
+          desc = { type: desc.type, sdp: rewriteSdp(desc.sdp, 8000, 2500) };
+        }
+        return origSetLocal.call(this, desc);
+      };
+
+      const origSetRemote = OrigPC.prototype.setRemoteDescription;
+      OrigPC.prototype.setRemoteDescription = function(desc) {
+        if (desc && desc.sdp) {
+          desc = { type: desc.type, sdp: rewriteSdp(desc.sdp, 8000, 2500) };
+        }
+        return origSetRemote.call(this, desc);
+      };
+
+      OrigPC._patchedZeroDrop = true;
+    })();
+
     let peer = null;
     let currentCall = null;
     let dataConn = null;
@@ -364,81 +464,6 @@
       return builtInServers;
     }
 
-    // H.264 High Profile(6400xx) 최우선 + 최소/시작 비트레이트 하한선 상향
-    function optimizeSdpForZeroDropH264(sdp, maxKbps = 8000, minKbps = 2500) {
-      if (!sdp) return sdp;
-      let lines = sdp.split('\r\n');
-      let h264High = [];
-      let h264Other = [];
-      let rtxMap = {};
-
-      for (const line of lines) {
-        const m = line.match(/^a=rtpmap:(\d+)\s+H264\//i);
-        if (m) h264Other.push(m[1]);
-      }
-      for (const line of lines) {
-        const m = line.match(/^a=fmtp:(\d+)\s+(.+)/i);
-        if (m) {
-          const pt = m[1];
-          const params = m[2];
-          const aptMatch = params.match(/apt=(\d+)/i);
-          if (aptMatch) {
-            rtxMap[aptMatch[1]] = pt;
-          } else if (h264Other.includes(pt) && /profile-level-id=6400/i.test(params)) {
-            h264High.push(pt);
-          }
-        }
-      }
-
-      const h264Ordered = [...h264High, ...h264Other.filter(p => !h264High.includes(p))];
-      const prioritizedWithRtx = [];
-      for (const pt of h264Ordered) {
-        prioritizedWithRtx.push(pt);
-        if (rtxMap[pt]) prioritizedWithRtx.push(rtxMap[pt]);
-      }
-
-      let out = [];
-      let inVideo = false;
-      for (let i = 0; i < lines.length; i++) {
-        let line = lines[i];
-        if (line.startsWith('m=video')) {
-          inVideo = true;
-          if (prioritizedWithRtx.length > 0) {
-            const parts = line.split(' ');
-            const header = parts.slice(0, 3);
-            const payloads = parts.slice(3);
-            const rest = payloads.filter(p => !prioritizedWithRtx.includes(p));
-            line = [...header, ...prioritizedWithRtx, ...rest].join(' ');
-          }
-          out.push(line);
-          continue;
-        }
-        if (line.startsWith('m=') && !line.startsWith('m=video')) {
-          inVideo = false;
-        }
-        if (inVideo && (line.startsWith('b=AS:') || line.startsWith('b=TIAS:'))) {
-          continue;
-        }
-        if (inVideo && line.startsWith('c=IN')) {
-          out.push(line);
-          out.push(`b=AS:${maxKbps}`);
-          out.push(`b=TIAS:${maxKbps * 1000}`);
-          continue;
-        }
-        if (inVideo && line.startsWith('a=fmtp:')) {
-          const ptMatch = line.match(/^a=fmtp:(\d+)\s+/);
-          if (ptMatch && h264Ordered.includes(ptMatch[1])) {
-            const bitParams = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${Math.max(minKbps, Math.round(maxKbps * 0.65))}`;
-            if (!line.includes('x-google-max-bitrate')) {
-              line = line + (line.endsWith(';') ? '' : ';') + bitParams;
-            }
-          }
-        }
-        out.push(line);
-      }
-      return out.join('\r\n');
-    }
-
     async function enforceZeroDropSender(pc) {
       if (!pc) return;
       try {
@@ -463,7 +488,6 @@
             params.encodings[0].scaleResolutionDownBy = 1.0;
             params.encodings[0].networkPriority = 'high';
             params.encodings[0].priority = 'high';
-            // 해상도 축소 원천 차단 + 높은 최소 비트레이트로 화질(QP) 및 프레임 동시 사수
             params.degradationPreference = 'maintain-resolution';
             await sender.setParameters(params);
           }
@@ -477,7 +501,6 @@
       clearInterval(senderLockTimer);
       clearInterval(camStatsTimer);
 
-      // 연결 직후 3단 부스트로 초기 저화질 구간 제거
       enforceZeroDropSender(pc);
       setTimeout(() => enforceZeroDropSender(pc), 300);
       setTimeout(() => enforceZeroDropSender(pc), 1200);
@@ -649,7 +672,7 @@
         }
 
         call.answer(localStream, {
-          sdpTransform: (sdp) => optimizeSdpForZeroDropH264(sdp, 8000, 2500)
+          sdpTransform: (sdp) => window._rewriteZeroDropSdp(sdp, 8000, 2500)
         });
         currentCall = call;
         monitorIceState(call.peerConnection);
@@ -741,7 +764,7 @@
 
         const vTrack = localStream.getVideoTracks()[0];
         if (vTrack && 'contentHint' in vTrack) {
-          vTrack.contentHint = 'detail';
+          vTrack.contentHint = 'motion';
         }
         const s = vTrack ? vTrack.getSettings() : {};
         const facingLabel = currentFacing === 'user' ? '전면' : '후면';
@@ -1038,7 +1061,7 @@
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
       const call = peer.call(targetId, outgoingStream, {
-        sdpTransform: (sdp) => optimizeSdpForZeroDropH264(sdp, 8000, 2500)
+        sdpTransform: (sdp) => window._rewriteZeroDropSdp(sdp, 8000, 2500)
       });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
