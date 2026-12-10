@@ -23,7 +23,7 @@
     header { padding: 14px 18px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     header h1 { font-size: 1.05rem; font-weight: 700; display: flex; align-items: center; gap: 8px; }
     .badge { font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; background: var(--success); color: #000; font-weight: 700; }
-    main { flex: 1; padding: 16px; max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    main { flex: 1; padding: 16px; max-width: 820px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .flex-col { display: flex; flex-direction: column; gap: 12px; }
     .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -44,9 +44,11 @@
     .btn-active { background: #f59e0b !important; color: #000 !important; }
     .video-wrap { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; cursor: pointer; }
     .video-wrap.tall { aspect-ratio: 4/3; }
+    .video-wrap.zoomed { overflow: auto; display: block; aspect-ratio: auto; max-height: 75vh; }
+    .video-wrap.zoomed video { width: auto; height: auto; min-width: 100%; max-width: none; }
     video { width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform 0.25s ease; }
     canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: transform 0.25s ease; }
-    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.65); padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; color: #10b981; pointer-events: none; z-index: 5; }
+    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.72); padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; color: #10b981; pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
     .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
@@ -65,7 +67,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.3 HD-BITRATE</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.4 SDP-SHARP</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -183,11 +185,12 @@
         <div id="viewHud" class="video-hud">영상 수신 대기 중</div>
       </div>
       <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
-        <span>* 화면이 세로이거나 작으면 아래 회전/채움 버튼 사용</span>
+        <span>* 작은 글씨를 보려면 [🔍 1:1 원배율]을 누르세요</span>
         <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteVideo()">🔊 소리 켜기</button>
       </div>
 
       <div class="controls-grid">
+        <button id="btnZoom" class="btn-secondary" onclick="toggleViewerZoom()">🔍 1:1 원배율 OFF</button>
         <button id="btnRotate" class="btn-secondary" onclick="rotateViewerVideo()">🔄 화면 회전 (0°)</button>
         <button id="btnFit" class="btn-secondary" onclick="toggleViewerFit()">⛶ 화면 맞춤 (전체)</button>
         <button id="btnPtt" class="btn-secondary" onmousedown="startTalk()" onmouseup="stopTalk()" ontouchstart="startTalk()" ontouchend="stopTalk()">🎙️ 눌러서 말하기</button>
@@ -225,6 +228,7 @@
 
     let viewRotation = 0;
     let viewCoverMode = false;
+    let viewZoomMode = false;
 
     let aiEnabled = false;
     let nightEnabled = false;
@@ -341,11 +345,63 @@
       return builtInServers;
     }
 
+    // SDP 내부의 비디오 대역폭 상한선(b=AS 및 x-google-max-bitrate)을 6000kbps로 확장
+    function boostSdpBitrate(sdp, maxKbps = 6000) {
+      if (!sdp) return sdp;
+      let lines = sdp.split('\r\n');
+      let out = [];
+      let inVideo = false;
+      for (let i = 0; i < lines.length; i++) {
+        let line = lines[i];
+        if (line.startsWith('m=video')) {
+          inVideo = true;
+          out.push(line);
+          continue;
+        }
+        if (line.startsWith('m=') && !line.startsWith('m=video')) {
+          inVideo = false;
+        }
+        if (inVideo && line.startsWith('b=AS:')) {
+          continue;
+        }
+        if (inVideo && line.startsWith('c=IN')) {
+          out.push(line);
+          out.push(`b=AS:${maxKbps}`);
+          continue;
+        }
+        if (inVideo && line.startsWith('a=fmtp:')) {
+          const params = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=1500;x-google-start-bitrate=3000`;
+          if (!line.includes('x-google-max-bitrate')) {
+            line = line + (line.endsWith(' ') ? '' : ';') + params;
+          }
+        }
+        out.push(line);
+      }
+      return out.join('\r\n');
+    }
+
+    function preferH264Codec(pc) {
+      try {
+        if (!pc || !pc.getTransceivers || !RTCRtpSender.getCapabilities) return;
+        const caps = RTCRtpSender.getCapabilities('video');
+        if (!caps || !caps.codecs) return;
+        const h264 = caps.codecs.filter(c => c.mimeType.toLowerCase() === 'video/h264');
+        const others = caps.codecs.filter(c => c.mimeType.toLowerCase() !== 'video/h264');
+        if (h264.length === 0) return;
+        pc.getTransceivers().forEach(t => {
+          if (t.sender && t.sender.track && t.sender.track.kind === 'video' && t.setCodecPreferences) {
+            t.setCodecPreferences([...h264, ...others]);
+          }
+        });
+      } catch (e) {}
+    }
+
     async function enforceHighQualitySender(pc) {
       if (!pc) return;
+      preferH264Codec(pc);
       try {
         const resVal = document.getElementById('resSelect')?.value || '1280x720';
-        const targetBitrate = resVal.startsWith('1920') ? 3500000 : (resVal.startsWith('1280') ? 2000000 : 800000);
+        const targetBitrate = resVal.startsWith('1920') ? 6000000 : (resVal.startsWith('1280') ? 3000000 : 1000000);
         const senders = pc.getSenders();
         for (const sender of senders) {
           if (sender.track && sender.track.kind === 'video') {
@@ -366,6 +422,7 @@
 
     function monitorIceState(pc) {
       if (!pc) return;
+      preferH264Codec(pc);
       pc.oniceconnectionstatechange = () => {
         const s = pc.iceConnectionState;
         const prefix = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY: ' : 'P2P: ';
@@ -455,7 +512,9 @@
           return;
         }
 
-        call.answer(localStream);
+        call.answer(localStream, {
+          sdpTransform: (sdp) => boostSdpBitrate(sdp, 6000)
+        });
         currentCall = call;
         monitorIceState(call.peerConnection);
         enforceHighQualitySender(call.peerConnection);
@@ -544,6 +603,9 @@
         await localVideo.play().catch(() => {});
 
         const vTrack = localStream.getVideoTracks()[0];
+        if (vTrack && 'contentHint' in vTrack) {
+          vTrack.contentHint = 'detail'; // 글씨/디테일 선명도 우선 인코딩 힌트
+        }
         const s = vTrack ? vTrack.getSettings() : {};
         const facingLabel = currentFacing === 'user' ? '전면' : '후면';
         document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
@@ -598,6 +660,19 @@
       const canvasEl = document.getElementById('overlayCanvas');
       const wrapEl = document.getElementById('viewVideoWrap');
 
+      wrapEl.classList.toggle('zoomed', viewZoomMode);
+      const btnZoom = document.getElementById('btnZoom');
+      btnZoom.classList.toggle('btn-active', viewZoomMode);
+      btnZoom.textContent = viewZoomMode ? '🔍 1:1 원배율 ON' : '🔍 1:1 원배율 OFF';
+
+      if (viewZoomMode) {
+        videoEl.style.transform = viewRotation ? `rotate(${viewRotation}deg)` : 'none';
+        canvasEl.style.transform = videoEl.style.transform;
+        videoEl.style.objectFit = 'none';
+        wrapEl.classList.remove('tall');
+        return;
+      }
+
       const isQuarterTurn = viewRotation === 90 || viewRotation === 270;
       const scale = isQuarterTurn ? 1.55 : 1;
       const transformStr = `rotate(${viewRotation}deg) scale(${scale})`;
@@ -609,6 +684,11 @@
 
       document.getElementById('btnRotate').textContent = `🔄 화면 회전 (${viewRotation}°)`;
       document.getElementById('btnFit').textContent = viewCoverMode ? '⛶ 화면 맞춤 (꽉참)' : '⛶ 화면 맞춤 (전체)';
+    }
+
+    function toggleViewerZoom() {
+      viewZoomMode = !viewZoomMode;
+      applyViewerTransform();
     }
 
     function rotateViewerVideo() {
@@ -631,6 +711,7 @@
     function startRemoteStatsMonitor(videoEl, remoteStream) {
       clearInterval(statsTimer);
       window._lastBytes = 0;
+      window._lastFrames = 0;
       window._lastStatsTime = 0;
       statsTimer = setInterval(() => {
         const vTracks = remoteStream.getVideoTracks();
@@ -647,18 +728,22 @@
               stats.forEach(report => {
                 if (report.type === 'inbound-rtp' && report.kind === 'video' && report.bytesReceived) {
                   const now = report.timestamp;
+                  const frames = report.framesDecoded || 0;
                   if (window._lastBytes && window._lastStatsTime && now > window._lastStatsTime) {
-                    const mbps = (((report.bytesReceived - window._lastBytes) * 8) / ((now - window._lastStatsTime) / 1000) / 1000000).toFixed(1);
-                    hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} | ${mbps} Mbps (${viewRotation}°)`;
+                    const dt = (now - window._lastStatsTime) / 1000;
+                    const mbps = (((report.bytesReceived - window._lastBytes) * 8) / dt / 1000000).toFixed(2);
+                    const fps = window._lastFrames ? Math.round((frames - window._lastFrames) / dt) : '-';
+                    hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} | ${fps}fps | ${mbps} Mbps`;
                   }
                   window._lastBytes = report.bytesReceived;
+                  window._lastFrames = frames;
                   window._lastStatsTime = now;
                 }
               });
             }).catch(() => {});
           }
           if (!hud.textContent.includes('Mbps')) {
-            hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} (${viewRotation}°)`;
+            hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight}`;
           }
           hud.style.color = '#10b981';
         } else {
@@ -755,7 +840,9 @@
 
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
-      const call = peer.call(targetId, outgoingStream);
+      const call = peer.call(targetId, outgoingStream, {
+        sdpTransform: (sdp) => boostSdpBitrate(sdp, 6000)
+      });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
       monitorIceState(call.peerConnection);
