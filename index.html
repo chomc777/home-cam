@@ -71,7 +71,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.7 iOS-FIX</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.8 iOS-WEBRTC</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -660,7 +660,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 연결 완료 (${pathType} · v5.7 iOS-FIX)`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · v5.8 iOS-WEBRTC)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -722,7 +722,172 @@
     }
 
     function isWebCodecsEncodingSupported() {
-      return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
+      // iOS Safari(MediaStreamTrackProcessor 미지원)는 WebCodecs 대신 네이티브 WebRTC 하드웨어 H.264 송출 사용
+      return typeof VideoEncoder !== 'undefined'
+        && typeof VideoFrame !== 'undefined'
+        && typeof MediaStreamTrackProcessor !== 'undefined';
+    }
+
+    // ================= iOS Safari 전용 표준 WebRTC H.264 고화질 송출 제어 =================
+    let camWebRtcStatsTimer = null;
+
+    function optimizeWebRtcSdp(sdp) {
+      if (!sdp || typeof sdp !== 'string') return sdp;
+      const targetBps = Number(document.getElementById('bitrateSelect')?.value || 2500000);
+      const maxKbps = Math.max(1500, Math.round((targetBps / 1000) * 1.4));
+      const minKbps = Math.max(800, Math.round((targetBps / 1000) * 0.6));
+      const startKbps = Math.max(minKbps, Math.round(targetBps / 1000));
+
+      const lines = sdp.split('\r\n');
+      const h264High = [];
+      const h264Other = [];
+      const rtxMap = {};
+
+      for (const line of lines) {
+        const m = line.match(/^a=rtpmap:(\d+)\s+H264\//i);
+        if (m) h264Other.push(m[1]);
+      }
+      for (const line of lines) {
+        const m = line.match(/^a=fmtp:(\d+)\s+(.+)/i);
+        if (m) {
+          const pt = m[1];
+          const params = m[2];
+          const aptMatch = params.match(/apt=(\d+)/i);
+          if (aptMatch) {
+            rtxMap[aptMatch[1]] = pt;
+          } else if (h264Other.includes(pt) && /profile-level-id=6400/i.test(params)) {
+            h264High.push(pt);
+          }
+        }
+      }
+
+      const h264Ordered = [...h264High, ...h264Other.filter(p => !h264High.includes(p))];
+      const prioritizedWithRtx = [];
+      for (const pt of h264Ordered) {
+        prioritizedWithRtx.push(pt);
+        if (rtxMap[pt]) prioritizedWithRtx.push(rtxMap[pt]);
+      }
+
+      const out = [];
+      let inVideo = false;
+      let bandwidthInjected = false;
+
+      for (let i = 0; i < lines.length; i++) {
+        let line = lines[i];
+        if (line.startsWith('m=video')) {
+          inVideo = true;
+          bandwidthInjected = false;
+          if (prioritizedWithRtx.length > 0) {
+            const parts = line.split(' ');
+            const header = parts.slice(0, 3);
+            const payloads = parts.slice(3);
+            const rest = payloads.filter(p => !prioritizedWithRtx.includes(p));
+            line = [...header, ...prioritizedWithRtx, ...rest].join(' ');
+          }
+          out.push(line);
+          continue;
+        }
+        if (line.startsWith('m=') && !line.startsWith('m=video')) {
+          inVideo = false;
+        }
+        if (inVideo && (line.startsWith('b=AS:') || line.startsWith('b=TIAS:'))) {
+          continue;
+        }
+        if (inVideo && !bandwidthInjected && (line.startsWith('c=IN') || line.startsWith('a=rtcp:'))) {
+          out.push(line);
+          out.push(`b=AS:${maxKbps}`);
+          out.push(`b=TIAS:${maxKbps * 1000}`);
+          bandwidthInjected = true;
+          continue;
+        }
+        if (inVideo && line.startsWith('a=fmtp:')) {
+          const ptMatch = line.match(/^a=fmtp:(\d+)\s+/);
+          if (ptMatch && h264Ordered.includes(ptMatch[1])) {
+            line = line
+              .replace(/;?x-google-max-bitrate=\d+/gi, '')
+              .replace(/;?x-google-min-bitrate=\d+/gi, '')
+              .replace(/;?x-google-start-bitrate=\d+/gi, '');
+            const bitParams = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps}`;
+            line = line + (line.endsWith(';') ? '' : ';') + bitParams;
+          }
+        }
+        out.push(line);
+      }
+      return out.join('\r\n');
+    }
+
+    async function enforceWebRtcSenderParams(pc) {
+      if (!pc) return;
+      try {
+        const targetBitrate = Number(document.getElementById('bitrateSelect')?.value || 2500000);
+        const fpsVal = Number(document.getElementById('fpsSelect')?.value || 24);
+        const senders = pc.getSenders();
+        for (const sender of senders) {
+          if (sender.track && sender.track.kind === 'video') {
+            const params = sender.getParameters();
+            if (!params.encodings || params.encodings.length === 0) {
+              params.encodings = [{}];
+            }
+            params.encodings[0].maxBitrate = targetBitrate;
+            params.encodings[0].maxFramerate = fpsVal;
+            params.encodings[0].scaleResolutionDownBy = 1.0;
+            params.degradationPreference = 'balanced';
+            await sender.setParameters(params);
+          }
+        }
+      } catch (e) {}
+    }
+
+    function stopCamWebRtcStatsMonitor() {
+      clearInterval(camWebRtcStatsTimer);
+      camWebRtcStatsTimer = null;
+    }
+
+    function startCamWebRtcStatsMonitor(pc) {
+      stopCamWebRtcStatsMonitor();
+      if (!pc) return;
+      enforceWebRtcSenderParams(pc);
+      setTimeout(() => enforceWebRtcSenderParams(pc), 600);
+      setTimeout(() => enforceWebRtcSenderParams(pc), 2000);
+
+      let lastBytes = 0;
+      let lastFrames = 0;
+      let lastTs = 0;
+      camWebRtcStatsTimer = setInterval(async () => {
+        if (!pc || pc.connectionState === 'closed') {
+          stopCamWebRtcStatsMonitor();
+          return;
+        }
+        try {
+          const stats = await pc.getStats(null);
+          let outbound = null;
+          let codecName = 'H264';
+          stats.forEach(r => {
+            if (r.type === 'outbound-rtp' && r.kind === 'video') outbound = r;
+          });
+          if (outbound && outbound.codecId) {
+            const c = stats.get(outbound.codecId);
+            if (c && c.mimeType) codecName = c.mimeType.split('/')[1].toUpperCase();
+          }
+          if (outbound && outbound.bytesSent) {
+            const now = outbound.timestamp;
+            const frames = outbound.framesEncoded || 0;
+            if (lastBytes && lastTs && now > lastTs) {
+              const dt = (now - lastTs) / 1000;
+              const mbps = (((outbound.bytesSent - lastBytes) * 8) / dt / 1000000).toFixed(2);
+              const encFps = lastFrames ? Math.round((frames - lastFrames) / dt) : 0;
+              const facingLabel = currentFacing === 'user' ? '전면' : '후면';
+              const w = outbound.frameWidth || 1280;
+              const h = outbound.frameHeight || 720;
+              document.getElementById('camHud').textContent =
+                `${facingLabel} ${w}x${h} | 송출 ${encFps}fps | ${mbps} Mbps (WebRTC-${codecName})`;
+            }
+            lastBytes = outbound.bytesSent;
+            lastFrames = frames;
+            lastTs = now;
+          }
+        } catch (e) {}
+      }, 1000);
     }
 
     function sendCodecInfoToViewer() {
@@ -1359,9 +1524,18 @@
           answerStream = new MediaStream(localStream.getAudioTracks());
         }
 
-        call.answer(answerStream);
+        const usingWebCodecs = isWebCodecsEncodingSupported() && !!activeEncoderCodec;
+        call.answer(answerStream, usingWebCodecs ? undefined : {
+          sdpTransform: (sdp) => optimizeWebRtcSdp(sdp)
+        });
         currentCall = call;
         monitorIceState(call.peerConnection);
+        if (!usingWebCodecs) {
+          startCamWebRtcStatsMonitor(call.peerConnection);
+          call.on('close', () => {
+            if (currentCall === call) stopCamWebRtcStatsMonitor();
+          });
+        }
 
         call.on('stream', (viewerAudioStream) => {
           const audioEl = document.getElementById('remoteAudio');
@@ -1513,8 +1687,15 @@
         document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
         document.getElementById('camHud').textContent = `${facingLabel} ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps 준비됨`;
 
-        // WebCodecs 직접 인코딩 파이프라인 가동 (Chrome + iOS Safari 지원)
-        await startWebCodecsEncoder(vTrack);
+        // Chrome/Desktop은 WebCodecs 직송, iOS Safari는 표준 WebRTC 하드웨어 H.264 송출
+        const startedWc = await startWebCodecsEncoder(vTrack);
+        if (!startedWc && currentCall && currentCall.peerConnection && vTrack) {
+          const sender = currentCall.peerConnection.getSenders().find(sd => sd.track && sd.track.kind === 'video');
+          if (sender) {
+            await sender.replaceTrack(vTrack).catch(() => {});
+            await enforceWebRtcSenderParams(currentCall.peerConnection);
+          }
+        }
         forceNextKeyFrame = true;
         sendCodecInfoToViewer();
 
@@ -1535,6 +1716,7 @@
     function stopCamera() {
       isCameraStoppedByUser = true;
       stopWebCodecsEncoder();
+      stopCamWebRtcStatsMonitor();
 
       closeFastVideoDc();
       if (currentCall) {
@@ -1862,7 +2044,10 @@
       }
 
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
-      const call = peer.call(targetBrokerId, outgoingStream, { metadata: { authToken } });
+      const call = peer.call(targetBrokerId, outgoingStream, {
+        metadata: { authToken },
+        sdpTransform: (sdp) => optimizeWebRtcSdp(sdp)
+      });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
       monitorIceState(call.peerConnection);
@@ -1881,6 +2066,7 @@
           videoEl.srcObject = remoteStream;
           videoEl.play().catch(() => {});
           startLegacyStatsMonitor(videoEl);
+          ensureOverlayRenderLoop();
         }
       });
 
