@@ -1270,8 +1270,7 @@
       const id = document.getElementById('myCamId').value;
       if (!id || id.includes('중')) return alert('아직 ID 발급 중입니다.');
       const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
-      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!
-' + url));
+      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!\n' + url));
     }
 
     // 24시간 발열·GPU 합성 부하 절감을 위한 절전 모드 최적화
