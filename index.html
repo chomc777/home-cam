@@ -6,6 +6,161 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>HomeCam P2P Pro</title>
+  <script>
+    // v4.1 TRUE-UNLOCK: 브라우저 전역 RTCPeerConnection 원천 프로토타입 후킹
+    // PeerJS가 내부적으로 생성하는 모든 Offer/Answer/Remote SDP를 100% 가로채 비트레이트 잠금을 원천 해제
+    (function () {
+      window.__homecamSdpParams = { maxKbps: 12000, minKbps: 3000 };
+
+      window.__optimizeSdpGlobal = function (sdp) {
+        if (!sdp || typeof sdp !== 'string') return sdp;
+        const maxKbps = (window.__homecamSdpParams && window.__homecamSdpParams.maxKbps) || 12000;
+        const minKbps = (window.__homecamSdpParams && window.__homecamSdpParams.minKbps) || 3000;
+        const startKbps = Math.max(minKbps, Math.round(maxKbps * 0.7));
+
+        const lines = sdp.split('\r\n');
+        const h264High = [];
+        const h264Other = [];
+        const rtxMap = {};
+
+        for (const line of lines) {
+          const m = line.match(/^a=rtpmap:(\d+)\s+H264\//i);
+          if (m) h264Other.push(m[1]);
+        }
+        for (const line of lines) {
+          const m = line.match(/^a=fmtp:(\d+)\s+(.+)/i);
+          if (m) {
+            const pt = m[1];
+            const params = m[2];
+            const aptMatch = params.match(/apt=(\d+)/i);
+            if (aptMatch) {
+              rtxMap[aptMatch[1]] = pt;
+            } else if (h264Other.includes(pt) && /profile-level-id=6400/i.test(params)) {
+              h264High.push(pt);
+            }
+          }
+        }
+
+        const h264Ordered = [...h264High, ...h264Other.filter(p => !h264High.includes(p))];
+        const prioritizedWithRtx = [];
+        for (const pt of h264Ordered) {
+          prioritizedWithRtx.push(pt);
+          if (rtxMap[pt]) prioritizedWithRtx.push(rtxMap[pt]);
+        }
+
+        const out = [];
+        let inVideo = false;
+        let bandwidthInjected = false;
+
+        for (let i = 0; i < lines.length; i++) {
+          let line = lines[i];
+
+          if (line.startsWith('m=video')) {
+            inVideo = true;
+            bandwidthInjected = false;
+            if (prioritizedWithRtx.length > 0) {
+              const parts = line.split(' ');
+              const header = parts.slice(0, 3);
+              const payloads = parts.slice(3);
+              const rest = payloads.filter(p => !prioritizedWithRtx.includes(p));
+              line = [...header, ...prioritizedWithRtx, ...rest].join(' ');
+            }
+            out.push(line);
+            continue;
+          }
+
+          if (line.startsWith('m=') && !line.startsWith('m=video')) {
+            inVideo = false;
+          }
+
+          if (inVideo && (line.startsWith('b=AS:') || line.startsWith('b=TIAS:'))) {
+            continue;
+          }
+
+          if (inVideo && !bandwidthInjected && (line.startsWith('c=IN') || line.startsWith('a=rtcp:'))) {
+            out.push(line);
+            out.push(`b=AS:${maxKbps}`);
+            out.push(`b=TIAS:${maxKbps * 1000}`);
+            bandwidthInjected = true;
+            continue;
+          }
+
+          if (inVideo && line.startsWith('a=fmtp:')) {
+            const ptMatch = line.match(/^a=fmtp:(\d+)\s+/);
+            if (ptMatch && h264Ordered.includes(ptMatch[1])) {
+              line = line
+                .replace(/;?x-google-max-bitrate=\d+/gi, '')
+                .replace(/;?x-google-min-bitrate=\d+/gi, '')
+                .replace(/;?x-google-start-bitrate=\d+/gi, '');
+              const bitParams = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps}`;
+              line = line + (line.endsWith(';') ? '' : ';') + bitParams;
+            }
+          }
+
+          out.push(line);
+        }
+
+        return out.join('\r\n');
+      };
+
+      const OrigRTCPeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+      if (OrigRTCPeerConnection && !OrigRTCPeerConnection.__homecamHooked) {
+        const proto = OrigRTCPeerConnection.prototype;
+
+        const origSetLocal = proto.setLocalDescription;
+        proto.setLocalDescription = function (desc) {
+          try {
+            if (desc && desc.sdp) {
+              desc = new RTCSessionDescription({
+                type: desc.type,
+                sdp: window.__optimizeSdpGlobal(desc.sdp)
+              });
+            }
+          } catch (e) {}
+          return origSetLocal.apply(this, desc ? [desc] : []);
+        };
+
+        const origSetRemote = proto.setRemoteDescription;
+        proto.setRemoteDescription = function (desc) {
+          try {
+            if (desc && desc.sdp) {
+              desc = new RTCSessionDescription({
+                type: desc.type,
+                sdp: window.__optimizeSdpGlobal(desc.sdp)
+              });
+            }
+          } catch (e) {}
+          return origSetRemote.apply(this, [desc]);
+        };
+
+        const origCreateOffer = proto.createOffer;
+        proto.createOffer = async function (options) {
+          const offer = await origCreateOffer.apply(this, arguments);
+          if (offer && offer.sdp) {
+            return new RTCSessionDescription({
+              type: offer.type,
+              sdp: window.__optimizeSdpGlobal(offer.sdp)
+            });
+          }
+          return offer;
+        };
+
+        const origCreateAnswer = proto.createAnswer;
+        proto.createAnswer = async function (options) {
+          const answer = await origCreateAnswer.apply(this, arguments);
+          if (answer && answer.sdp) {
+            return new RTCSessionDescription({
+              type: answer.type,
+              sdp: window.__optimizeSdpGlobal(answer.sdp)
+            });
+          }
+          return answer;
+        };
+
+        OrigRTCPeerConnection.__homecamHooked = true;
+      }
+    })();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
@@ -49,8 +204,8 @@
     .video-wrap.zoomed video { width: auto; height: auto; min-width: 100%; max-width: none; }
     video { width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform 0.25s ease; }
     canvas#overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: transform 0.25s ease; }
-    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.78); padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; color: #10b981; pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
-    .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .video-hud { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.82); padding: 4px 9px; border-radius: 6px; font-size: 0.74rem; color: #10b981; pointer-events: none; z-index: 5; font-variant-numeric: tabular-nums; }
+    .status-bar { font-size: 0.82rem; padding: 8px 12px; border-radius: 8px; background: #12151b; border: 1px solid var(--border); color: #d1d5db; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
     .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: #6b7280; }
     .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
     .dot.warn { background: #f59e0b; }
@@ -68,7 +223,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v4.0 UNLOCKED</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v4.1 TRUE-UNLOCK</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -110,7 +265,8 @@
     <div class="status-bar">
       <div><span id="statusDot" class="dot warn"></span><span id="statusText">초기화 중...</span></div>
       <div style="display:flex; align-items:center; gap:6px;">
-        <span id="netInfo" style="font-size:0.75rem; color:var(--muted);">대기</span>
+        <span id="turnBadge" style="font-size:0.72rem; color:var(--muted);">대기</span>
+        <span id="netInfo" style="font-size:0.74rem; color:#38bdf8; font-weight:600;">경로: 대기</span>
         <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer(false)">↻ 재접속</button>
       </div>
     </div>
@@ -138,7 +294,7 @@
           <select id="fpsSelect" onchange="restartCameraStream()">
             <option value="24" selected>24 fps (표준 고정)</option>
             <option value="30">30 fps (부드러움 고정)</option>
-            <option value="15">15 fps (절전)</option>
+            <option value="15">15 fps (깨짐방지/절전)</option>
           </select>
         </div>
       </div>
@@ -217,106 +373,6 @@
   </main>
 
   <script>
-    // Local + Remote SDP 양방향 비트레이트 족쇄 해제 (RTCPeerConnection 후킹)
-    (function patchPeerConnectionSdp() {
-      const OrigPC = window.RTCPeerConnection;
-      if (!OrigPC || OrigPC._patchedZeroDrop) return;
-
-      function rewriteSdp(sdp, maxKbps = 8000, minKbps = 2500) {
-        if (!sdp) return sdp;
-        let lines = sdp.split('\r\n');
-        let h264High = [];
-        let h264Other = [];
-        let rtxMap = {};
-
-        for (const line of lines) {
-          const m = line.match(/^a=rtpmap:(\d+)\s+H264\//i);
-          if (m) h264Other.push(m[1]);
-        }
-        for (const line of lines) {
-          const m = line.match(/^a=fmtp:(\d+)\s+(.+)/i);
-          if (m) {
-            const pt = m[1];
-            const params = m[2];
-            const aptMatch = params.match(/apt=(\d+)/i);
-            if (aptMatch) {
-              rtxMap[aptMatch[1]] = pt;
-            } else if (h264Other.includes(pt) && /profile-level-id=6400/i.test(params)) {
-              h264High.push(pt);
-            }
-          }
-        }
-
-        const h264Ordered = [...h264High, ...h264Other.filter(p => !h264High.includes(p))];
-        const prioritizedWithRtx = [];
-        for (const pt of h264Ordered) {
-          prioritizedWithRtx.push(pt);
-          if (rtxMap[pt]) prioritizedWithRtx.push(rtxMap[pt]);
-        }
-
-        let out = [];
-        let inVideo = false;
-        for (let i = 0; i < lines.length; i++) {
-          let line = lines[i];
-          if (line.startsWith('m=video')) {
-            inVideo = true;
-            if (prioritizedWithRtx.length > 0) {
-              const parts = line.split(' ');
-              const header = parts.slice(0, 3);
-              const payloads = parts.slice(3);
-              const rest = payloads.filter(p => !prioritizedWithRtx.includes(p));
-              line = [...header, ...prioritizedWithRtx, ...rest].join(' ');
-            }
-            out.push(line);
-            continue;
-          }
-          if (line.startsWith('m=') && !line.startsWith('m=video')) {
-            inVideo = false;
-          }
-          if (inVideo && (line.startsWith('b=AS:') || line.startsWith('b=TIAS:'))) {
-            continue;
-          }
-          if (inVideo && line.startsWith('c=IN')) {
-            out.push(line);
-            out.push(`b=AS:${maxKbps}`);
-            out.push(`b=TIAS:${maxKbps * 1000}`);
-            continue;
-          }
-          if (inVideo && line.startsWith('a=fmtp:')) {
-            const ptMatch = line.match(/^a=fmtp:(\d+)\s+/);
-            if (ptMatch && h264Ordered.includes(ptMatch[1])) {
-              const bitParams = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${Math.max(minKbps, Math.round(maxKbps * 0.65))}`;
-              if (!line.includes('x-google-max-bitrate')) {
-                line = line + (line.endsWith(';') ? '' : ';') + bitParams;
-              }
-            }
-          }
-          out.push(line);
-        }
-        return out.join('\r\n');
-      }
-
-      window._rewriteZeroDropSdp = rewriteSdp;
-
-      const origSetLocal = OrigPC.prototype.setLocalDescription;
-      OrigPC.prototype.setLocalDescription = function(desc) {
-        if (desc && desc.sdp) {
-          desc = { type: desc.type, sdp: rewriteSdp(desc.sdp, 8000, 2500) };
-        }
-        return origSetLocal.call(this, desc);
-      };
-
-      const origSetRemote = OrigPC.prototype.setRemoteDescription;
-      OrigPC.prototype.setRemoteDescription = function(desc) {
-        if (desc && desc.sdp) {
-          desc = { type: desc.type, sdp: rewriteSdp(desc.sdp, 8000, 2500) };
-        }
-        return origSetRemote.call(this, desc);
-      };
-
-      OrigPC._patchedZeroDrop = true;
-    })();
-
     let peer = null;
     let currentCall = null;
     let dataConn = null;
@@ -435,7 +491,7 @@
       const forceRelay = localStorage.getItem('cf_force_relay') === '1';
 
       if (!keyId || !token) {
-        document.getElementById('netInfo').textContent = forceRelay ? '무료 릴레이(강제)' : '무료 릴레이 활성';
+        document.getElementById('turnBadge').textContent = forceRelay ? '무료릴레이(강제)' : '무료릴레이';
         return builtInServers;
       }
 
@@ -452,7 +508,7 @@
         const data = await res.json();
         const cfServers = normalizeIceServers(data && data.iceServers);
         if (cfServers.length > 0) {
-          document.getElementById('netInfo').textContent = forceRelay ? 'CF TURN(강제릴레이)' : 'CF 전용 TURN 활성';
+          document.getElementById('turnBadge').textContent = forceRelay ? 'CF-TURN(강제)' : 'CF-TURN';
           return forceRelay ? cfServers : [...cfServers, ...builtInServers];
         }
       } catch (e) {
@@ -460,7 +516,7 @@
         setStatus('CF TURN 키 인증 실패 - 기본 릴레이로 전환됨', 'warn');
       }
 
-      document.getElementById('netInfo').textContent = '무료 릴레이(폴백)';
+      document.getElementById('turnBadge').textContent = '무료릴레이(폴백)';
       return builtInServers;
     }
 
@@ -472,8 +528,12 @@
         const is1080 = resVal.startsWith('1920');
         const is480 = resVal.startsWith('854');
 
-        const maxBitrate = is1080 ? 10000000 : (is480 ? 2000000 : 6000000);
-        const minBitrate = is1080 ? 4500000 : (is480 ? 800000 : 2500000);
+        const maxBitrate = is1080 ? 12000000 : (is480 ? 2500000 : 8000000);
+        const minBitrate = is1080 ? 5000000 : (is480 ? 1000000 : 3000000);
+        window.__homecamSdpParams = {
+          maxKbps: Math.round(maxBitrate / 1000),
+          minKbps: Math.round(minBitrate / 1000)
+        };
 
         const senders = pc.getSenders();
         for (const sender of senders) {
@@ -488,7 +548,8 @@
             params.encodings[0].scaleResolutionDownBy = 1.0;
             params.encodings[0].networkPriority = 'high';
             params.encodings[0].priority = 'high';
-            params.degradationPreference = 'maintain-resolution';
+            // 대역폭 변동 시 화면 블록 깨짐을 방지하면서 해상도/프레임 균형 보호
+            params.degradationPreference = 'balanced';
             await sender.setParameters(params);
           }
         }
@@ -555,9 +616,10 @@
       }, 1000);
     }
 
+    // netInfo 덮어쓰기 버그 수정: 오직 실제 ICE 후보 쌍(P2P vs RELAY) 경로만 표시
     function monitorIceState(pc) {
       if (!pc) return;
-      pc.oniceconnectionstatechange = async () => {
+      const updatePathBadge = async () => {
         const s = pc.iceConnectionState;
         let pathType = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY' : 'P2P';
 
@@ -587,6 +649,11 @@
           }
         }
       };
+
+      pc.oniceconnectionstatechange = updatePathBadge;
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        updatePathBadge();
+      }
     }
 
     function getOrCreateCamId(forceNew = false) {
@@ -620,6 +687,7 @@
         : getOrCreateCamId(forceNewId);
 
       setStatus('시그널링 서버 접속 중...', 'warn');
+      document.getElementById('netInfo').textContent = '경로: 대기';
       if (!isViewMode) document.getElementById('myCamId').value = '발급 중...';
 
       initTimer = setTimeout(() => {
@@ -672,7 +740,7 @@
         }
 
         call.answer(localStream, {
-          sdpTransform: (sdp) => window._rewriteZeroDropSdp(sdp, 8000, 2500)
+          sdpTransform: (sdp) => window.__optimizeSdpGlobal(sdp)
         });
         currentCall = call;
         monitorIceState(call.peerConnection);
@@ -993,6 +1061,7 @@
       videoEl.srcObject = null;
       document.getElementById('btnDisconnectView').disabled = true;
       document.getElementById('viewHud').textContent = '연결 종료됨';
+      document.getElementById('netInfo').textContent = '경로: 종료됨';
       setStatus('카메라 연결을 종료했습니다.', 'warn');
     }
 
@@ -1045,9 +1114,12 @@
       setStatus('카메라(' + targetId + ') 연결 시도 중...', 'warn');
       document.getElementById('viewHud').textContent = '시그널링 및 스트림 요청 중...';
 
+      // 제어 채널은 netInfo를 덮어쓰지 않고 statusText만 살짝 알림
       dataConn = peer.connect(targetId, { reliable: true });
       dataConn.on('open', () => {
-        document.getElementById('netInfo').textContent = '제어 채널 연결됨';
+        if (!currentCall || !currentCall.peerConnection || currentCall.peerConnection.iceConnectionState !== 'connected') {
+          setStatus('제어 채널 연결됨 - 영상 협상 중...', 'warn');
+        }
       });
 
       let audioOnlyStream;
@@ -1061,7 +1133,7 @@
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
       const call = peer.call(targetId, outgoingStream, {
-        sdpTransform: (sdp) => window._rewriteZeroDropSdp(sdp, 8000, 2500)
+        sdpTransform: (sdp) => window.__optimizeSdpGlobal(sdp)
       });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
