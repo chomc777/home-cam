@@ -67,7 +67,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v3.4 SDP-SHARP</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v3.5 SMOOTH-FPS</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -133,11 +133,10 @@
           </select>
         </div>
         <div class="col">
-          <label>프레임 제한</label>
+          <label>목표 프레임</label>
           <select id="fpsSelect" onchange="restartCameraStream()">
-            <option value="10">10 fps (초절전)</option>
-            <option value="15" selected>15 fps (추천)</option>
-            <option value="24">24 fps (표준)</option>
+            <option value="15">15 fps (절전)</option>
+            <option value="24" selected>24 fps (표준 권장)</option>
             <option value="30">30 fps (부드러움)</option>
           </select>
         </div>
@@ -345,8 +344,7 @@
       return builtInServers;
     }
 
-    // SDP 내부의 비디오 대역폭 상한선(b=AS 및 x-google-max-bitrate)을 6000kbps로 확장
-    function boostSdpBitrate(sdp, maxKbps = 6000) {
+    function boostSdpBitrate(sdp, maxKbps = 2500) {
       if (!sdp) return sdp;
       let lines = sdp.split('\r\n');
       let out = [];
@@ -370,7 +368,7 @@
           continue;
         }
         if (inVideo && line.startsWith('a=fmtp:')) {
-          const params = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=1500;x-google-start-bitrate=3000`;
+          const params = `x-google-max-bitrate=${maxKbps};x-google-min-bitrate=800;x-google-start-bitrate=1500`;
           if (!line.includes('x-google-max-bitrate')) {
             line = line + (line.endsWith(' ') ? '' : ';') + params;
           }
@@ -396,12 +394,13 @@
       } catch (e) {}
     }
 
-    async function enforceHighQualitySender(pc) {
+    async function enforceSmoothSender(pc) {
       if (!pc) return;
       preferH264Codec(pc);
       try {
         const resVal = document.getElementById('resSelect')?.value || '1280x720';
-        const targetBitrate = resVal.startsWith('1920') ? 6000000 : (resVal.startsWith('1280') ? 3000000 : 1000000);
+        const fpsVal = Number(document.getElementById('fpsSelect')?.value || 24);
+        const targetBitrate = resVal.startsWith('1920') ? 3200000 : (resVal.startsWith('1280') ? 1800000 : 800000);
         const senders = pc.getSenders();
         for (const sender of senders) {
           if (sender.track && sender.track.kind === 'video') {
@@ -410,13 +409,13 @@
               params.encodings = [{}];
             }
             params.encodings[0].maxBitrate = targetBitrate;
-            params.encodings[0].scaleResolutionDownBy = 1.0;
-            params.degradationPreference = 'maintain-resolution';
+            params.encodings[0].maxFramerate = fpsVal;
+            params.degradationPreference = 'balanced'; // 프레임 우선 균형 모드
             await sender.setParameters(params);
           }
         }
       } catch (e) {
-        console.warn('Bitrate parameter setup skipped:', e);
+        console.warn('Sender parameter setup skipped:', e);
       }
     }
 
@@ -428,7 +427,7 @@
         const prefix = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY: ' : 'P2P: ';
         document.getElementById('netInfo').textContent = prefix + s;
         if (s === 'connected' || s === 'completed') {
-          enforceHighQualitySender(pc);
+          enforceSmoothSender(pc);
           setStatus('실시간 연결 완료!', 'ok');
         } else if (s === 'failed' || s === 'disconnected') {
           setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
@@ -513,11 +512,11 @@
         }
 
         call.answer(localStream, {
-          sdpTransform: (sdp) => boostSdpBitrate(sdp, 6000)
+          sdpTransform: (sdp) => boostSdpBitrate(sdp, 2500)
         });
         currentCall = call;
         monitorIceState(call.peerConnection);
-        enforceHighQualitySender(call.peerConnection);
+        enforceSmoothSender(call.peerConnection);
 
         call.on('stream', (viewerAudioStream) => {
           const audioEl = document.getElementById('remoteAudio');
@@ -580,11 +579,12 @@
           localStream.getVideoTracks().forEach(t => t.stop());
         }
 
+        // max: fps 제한을 제거하여 하드웨어 센서 노출 지연/프레임 반토막 방지
         const videoConstraints = {
           facingMode: { ideal: currentFacing },
           width: { ideal: w },
           height: { ideal: h },
-          frameRate: { ideal: fps, max: fps }
+          frameRate: { ideal: fps }
         };
 
         const mediaReq = existingAudioTracks.length > 0
@@ -604,7 +604,7 @@
 
         const vTrack = localStream.getVideoTracks()[0];
         if (vTrack && 'contentHint' in vTrack) {
-          vTrack.contentHint = 'detail'; // 글씨/디테일 선명도 우선 인코딩 힌트
+          vTrack.contentHint = 'motion'; // 프레임 부드러움 최우선 인코딩 힌트
         }
         const s = vTrack ? vTrack.getSettings() : {};
         const facingLabel = currentFacing === 'user' ? '전면' : '후면';
@@ -615,7 +615,7 @@
           const sender = currentCall.peerConnection.getSenders().find(sd => sd.track && sd.track.kind === 'video');
           if (sender && vTrack) {
             await sender.replaceTrack(vTrack);
-            await enforceHighQualitySender(currentCall.peerConnection);
+            await enforceSmoothSender(currentCall.peerConnection);
           }
         }
 
@@ -766,7 +766,7 @@
       };
 
       videoEl.play().then(() => {
-        setStatus('실시간 고화질 영상 수신 중!', 'ok');
+        setStatus('실시간 영상 수신 중!', 'ok');
         if (!renderLoopStarted) {
           renderLoopStarted = true;
           startRenderLoop();
@@ -841,7 +841,7 @@
       const outgoingStream = createDummyViewerStream(audioOnlyStream);
 
       const call = peer.call(targetId, outgoingStream, {
-        sdpTransform: (sdp) => boostSdpBitrate(sdp, 6000)
+        sdpTransform: (sdp) => boostSdpBitrate(sdp, 2500)
       });
       if (!call) return setStatus('연결 호출 실패', 'err');
       currentCall = call;
