@@ -70,7 +70,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.2 AUTH+24H</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.2 STABLE-FIX</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -130,7 +130,7 @@
           </select>
         </div>
         <div class="col">
-          <label>송출 비트레이트 (ABR 자동조절)</label>
+          <label>송출 비트레이트 (고정)</label>
           <select id="bitrateSelect" onchange="restartCameraStream()">
             <option value="2500000" selected>2.5 Mbps (고속/안정)</option>
             <option value="4000000">4.0 Mbps (초고화질)</option>
@@ -593,7 +593,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 연결 완료 (${pathType} · v5.2 AUTH+24H)`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · v5.2 STABLE-FIX)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -676,7 +676,7 @@
 
     // 바이너리 패킷 포맷: [magic(1)=0xF5][flags(1: bit0=key, bit1=config)][frameId(4)][chunkIdx(2)][totalChunks(2)][timestampUs(8)][payload...]
     function sendEncodedChunkPacketized(chunk, metadata, frameId) {
-      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
+      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
       if (!targetConn || !targetConn.open || !targetConn.dataChannel) return;
       const dc = targetConn.dataChannel;
 
@@ -729,31 +729,9 @@
       sentFramesWindow++;
     }
 
-    function maybeAdjustAbrBitrate(isCongested, baseTargetBitrate) {
-      if (!videoEncoder || videoEncoder.state !== 'configured' || !activeEncoderConfig) return;
-      const now = performance.now();
-      const minFloor = Math.max(800000, Math.round(baseTargetBitrate * 0.45));
-
-      if (isCongested) {
-        congestionStreak++;
-        if (congestionStreak >= 3 && now - lastAbrAdjustTime > 2000 && currentAbrBitrate > minFloor) {
-          currentAbrBitrate = Math.max(minFloor, Math.round(currentAbrBitrate * 0.75));
-          lastAbrAdjustTime = now;
-          congestionStreak = 0;
-          try {
-            videoEncoder.configure({ ...activeEncoderConfig, bitrate: currentAbrBitrate });
-          } catch (e) {}
-        }
-      } else {
-        congestionStreak = 0;
-        if (currentAbrBitrate < baseTargetBitrate && now - lastAbrAdjustTime > 5000) {
-          currentAbrBitrate = Math.min(baseTargetBitrate, Math.round(currentAbrBitrate * 1.15));
-          lastAbrAdjustTime = now;
-          try {
-            videoEncoder.configure({ ...activeEncoderConfig, bitrate: currentAbrBitrate });
-          } catch (e) {}
-        }
-      }
+    function maybeAdjustAbrBitrate() {
+      // 모바일 하드웨어 H.264 인코더는 송출 도중 configure() 재호출 시 파이프라인 스톨(드랍)을 유발하므로 비활성화
+      return;
     }
 
     async function startWebCodecsEncoder(videoTrack) {
@@ -798,28 +776,32 @@
       sendCodecInfoToViewer();
 
       encodeLoopActive = true;
-      const keyInterval = Math.max(15, targetFps); // 1초마다 키프레임 삽입
+      const keyInterval = Math.max(45, targetFps * 3); // 3초마다 키프레임 삽입 (LTE/TURN 대역폭 급증 방지)
+      let lastKeyFrameSentTime = 0;
       let localFrameCounter = 0;
 
       const processSingleVideoFrame = (frame) => {
-        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
+        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : null;
         const dcReady = activeConn && activeConn.open && activeConn.dataChannel;
         if (!dcReady || !videoEncoder || videoEncoder.state !== 'configured') {
           frame.close();
           return;
         }
 
-        const congested = activeConn.dataChannel.bufferedAmount > MAX_BUFFERED_AMOUNT || videoEncoder.encodeQueueSize > 2;
-        maybeAdjustAbrBitrate(congested, baseTargetBitrate);
+        const congested = activeConn.dataChannel.bufferedAmount > MAX_BUFFERED_AMOUNT || videoEncoder.encodeQueueSize > 3;
 
         if (congested) {
           frame.close();
-          forceNextKeyFrame = true;
           return;
         }
 
-        const isKey = forceNextKeyFrame || (localFrameCounter % keyInterval === 0);
-        forceNextKeyFrame = false;
+        const nowForKey = performance.now();
+        const allowForcedKey = forceNextKeyFrame && (nowForKey - lastKeyFrameSentTime > 1200);
+        const isKey = allowForcedKey || (localFrameCounter % keyInterval === 0);
+        if (isKey) {
+          forceNextKeyFrame = false;
+          lastKeyFrameSentTime = nowForKey;
+        }
         localFrameCounter++;
 
         try {
@@ -893,7 +875,7 @@
 
     function requestKeyFrameThrottled() {
       const now = performance.now();
-      if (now - lastKeyRequestTime > 180) {
+      if (now - lastKeyRequestTime > 1000) {
         lastKeyRequestTime = now;
         sendCommand('request_keyframe');
       }
