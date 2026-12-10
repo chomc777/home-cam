@@ -2,10 +2,12 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>HomeCam P2P Pro</title>
+  <title>HomeCam P2P v5.4</title>
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-auk6/IcU9DVF54L0IRIMOFmBcOhm0HoLPERVO/TKpvQ=' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     :root {
@@ -59,52 +61,54 @@
     #oledOverlay { position: fixed; inset: 0; background: #000; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #333; user-select: none; }
     #torchOverlay { position: fixed; inset: 0; background: #fff; z-index: 9998; pointer-events: none; opacity: 0; transition: opacity 0.2s; }
     .clip-item { display: flex; justify-content: space-between; align-items: center; padding: 8px; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
+    #btnPtt {touch-action:none; user-select:none;-webkit-user-select:none;}
+    #overlayCanvas {object-fit:contain;}
+    #torchOverlay {z-index:10000;}
+    #viewVideoWrap.zoomed {max-height:75vh;}
+    #viewVideoWrap.zoomed video {min-width:0;}
+    #viewVideoWrap.zoomed #overlayCanvas {display:none;}
+    .clip-item span {flex:1;overflow-wrap:anywhere;}
+    @media(max-width:480px){main{padding:10px}header{flex-wrap:wrap}input,select{font-size:16px!important}}
   </style>
 </head>
 <body>
   <div id="torchOverlay"></div>
-  <div id="oledOverlay" class="hidden" onclick="toggleOled(false)">
-    <p style="font-size:0.9rem;">절전 모드 작동 중 (화면을 탭하면 복귀)</p>
+  <div id="oledOverlay" class="hidden" data-click="hc0">
+    <p style="font-size:0.9rem;">절전 화면 · 화면을 탭하면 복귀 (기기 잠금 금지)</p>
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.2 iOS-READY</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.4 COMPAT</span></h1>
     <div style="display:flex; gap:6px;">
-      <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
-      <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
+      <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" data-click="hc1">🌐 TURN 설정</button>
+      <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" data-click="hc2">🎞️ (<span id="clipCount">0</span>)</button>
     </div>
   </header>
 
   <main>
     <section id="turnSettingsSection" class="card flex-col hidden" style="border-color:#f97316;">
       <div class="row" style="justify-content:space-between;">
-        <strong style="font-size:0.92rem;">🔒 개인 Cloudflare TURN 키 설정</strong>
-        <button class="btn-secondary" style="padding:3px 8px; font-size:0.75rem;" onclick="toggleSection('turnSettingsSection')">닫기</button>
+        <strong style="font-size:0.92rem;">🌐 TURN 릴레이 설정</strong>
+        <button class="btn-secondary" style="padding:3px 8px; font-size:0.75rem;" data-click="hc3">닫기</button>
       </div>
-      <p style="font-size:0.78rem; color:var(--muted);">Cloudflare Realtime TURN 키를 등록하면 방화벽·통신사 NAT 환경에서도 안정적으로 릴레이 연결됩니다.</p>
-      <div class="row">
-        <div class="col">
-          <label>Cloudflare TURN Key ID</label>
-          <input id="inputCfKeyId" placeholder="Key ID 붙여넣기" />
-        </div>
-        <div class="col">
-          <label>Cloudflare API Token (Secret)</label>
-          <input id="inputCfToken" type="password" placeholder="API Token 붙여넣기" />
-        </div>
-      </div>
+      <p style="font-size:0.78rem; color:var(--muted);">기본은 STUN 직접 연결입니다. 외부망에서 연결이 안 되면 단기 TURN 자격 증명을 양쪽 기기에 입력하거나 동일 출처의 인증된 발급 API를 사용하세요. 관리자 API 토큰은 입력하지 마세요.</p>
+      <label for="turnEndpoint">동일 출처 TURN 발급 API (선택)</label><input id="turnEndpoint" placeholder="/api/turn" autocomplete="off" />
+      <label for="turnUrl">단기 TURN 주소 (선택)</label><input id="turnUrl" placeholder="turns:example.com:443?transport=tcp" autocomplete="off" />
+      <div class="row"><div class="col"><label for="turnUser">단기 사용자 이름</label><input id="turnUser" autocomplete="off" /></div><div class="col"><label for="turnCredential">단기 비밀번호</label><input id="turnCredential" type="password" autocomplete="off" /></div></div>
+      <p style="font-size:0.75rem;color:var(--muted);">단기 비밀번호는 현재 페이지에서만 유지됩니다. 발급 API가 없으면 자동 갱신되지 않습니다.</p>
       <label class="row" style="cursor:pointer; font-size:0.8rem; color:#fbbf24;">
         <input type="checkbox" id="chkForceRelay" />
         <span>TURN 강제 경유 테스트 (Relay Only — 방화벽 릴레이 검증용)</span>
       </label>
       <div class="row" style="justify-content:flex-end;">
-        <button class="btn-danger" style="padding:7px 12px; font-size:0.8rem;" onclick="clearTurnKeys()">키 삭제</button>
-        <button class="btn-success" style="padding:7px 14px; font-size:0.8rem;" onclick="saveTurnKeys()">저장 및 재연결</button>
+        <button class="btn-danger" style="padding:7px 12px; font-size:0.8rem;" data-click="hc4">키 삭제</button>
+        <button class="btn-success" style="padding:7px 14px; font-size:0.8rem;" data-click="hc5">저장 및 재연결</button>
       </div>
     </section>
 
     <div class="tabs">
-      <button id="tabCam" class="tab-btn active" onclick="switchMode('cam')">📷 카메라 모드 (집)</button>
-      <button id="tabView" class="tab-btn" onclick="switchMode('view')">📱 뷰어 모드 (외부)</button>
+      <button id="tabCam" class="tab-btn active" data-click="hc6">📷 카메라 모드 (집)</button>
+      <button id="tabView" class="tab-btn" data-click="hc7">📱 뷰어 모드 (외부)</button>
     </div>
 
     <div class="status-bar">
@@ -112,7 +116,7 @@
       <div style="display:flex; align-items:center; gap:6px;">
         <span id="turnBadge" style="font-size:0.72rem; color:var(--muted);">대기</span>
         <span id="netInfo" style="font-size:0.74rem; color:#38bdf8; font-weight:600;">경로: 대기</span>
-        <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" onclick="initPeer(false)">↻ 재접속</button>
+        <button class="btn-secondary" style="padding:3px 7px; font-size:0.72rem;" data-click="hc8">↻ 재접속</button>
       </div>
     </div>
 
@@ -121,34 +125,34 @@
       <div class="row">
         <div class="col">
           <label>해상도</label>
-          <select id="resSelect" onchange="restartCameraStream()">
+          <select id="resSelect" data-change="hc9">
             <option value="1280x720" selected>720p HD (권장)</option>
             <option value="1920x1080">1080p FHD (초고화질)</option>
             <option value="854x480">480p (초절전)</option>
           </select>
         </div>
         <div class="col">
-          <label>송출 비트레이트 (ABR 자동조절)</label>
-          <select id="bitrateSelect" onchange="restartCameraStream()">
-            <option value="2500000" selected>2.5 Mbps (고속/안정)</option>
+          <label>뷰어당 최대 비트레이트 (목표)</label>
+          <select id="bitrateSelect" data-change="hc10">
+            <option value="2500000">2.5 Mbps (고화질)</option>
             <option value="4000000">4.0 Mbps (초고화질)</option>
             <option value="6000000">6.0 Mbps (최대)</option>
-            <option value="1500000">1.5 Mbps (데이터절약)</option>
+            <option value="1500000" selected>1.5 Mbps (권장)</option>
           </select>
         </div>
         <div class="col">
           <label>송출 방향</label>
-          <select id="orientSelect" onchange="restartCameraStream()">
+          <select id="orientSelect" data-change="hc11">
             <option value="landscape" selected>가로 (16:9)</option>
             <option value="portrait">세로 (9:16)</option>
           </select>
         </div>
         <div class="col">
           <label>목표 프레임</label>
-          <select id="fpsSelect" onchange="restartCameraStream()">
-            <option value="24" selected>24 fps (표준)</option>
+          <select id="fpsSelect" data-change="hc12">
+            <option value="24">24 fps (표준)</option>
             <option value="30">30 fps (부드러움)</option>
-            <option value="15">15 fps (절전)</option>
+            <option value="15" selected>15 fps (권장/절전)</option>
           </select>
         </div>
       </div>
@@ -159,68 +163,68 @@
           <input id="myCamId" readonly value="발급 중..." />
         </div>
         <div style="display:flex; gap:6px; align-self:flex-end;">
-          <button class="btn-secondary" onclick="initPeer(true)" title="새 카메라 ID 발급">🔄 새 ID</button>
-          <button class="btn-secondary" onclick="copyShareLink()">🔗 뷰어 링크 복사</button>
+          <button class="btn-secondary" data-click="hc13" title="새 카메라 ID 발급">🔄 새 ID</button>
+          <button class="btn-secondary" data-click="hc14">🔗 인증 링크 복사</button>
         </div>
       </div>
 
-      <div class="video-wrap">
+      <div id="camVideoWrap" class="video-wrap">
         <video id="localVideo" autoplay playsinline muted></video>
         <div id="camHud" class="video-hud">카메라 대기 중</div>
       </div>
 
       <div class="controls-grid">
-        <button id="btnStartCam" class="btn-primary" onclick="startCamera()">▶ 송출 시작</button>
-        <button id="btnStopCam" class="btn-danger" onclick="stopCamera()" disabled>⏹️ 송출 중지</button>
-        <button id="btnCamFacing" class="btn-secondary" onclick="switchCameraDevice()">🔄 카메라: 후면</button>
-        <button class="btn-secondary" onclick="toggleOled(true)">🌙 절전 화면 끄기</button>
+        <button id="btnStartCam" class="btn-primary" data-click="hc15">▶ 송출 시작</button>
+        <button id="btnStopCam" class="btn-danger" data-click="hc16" disabled>⏹️ 송출 중지</button>
+        <button id="btnCamFacing" class="btn-secondary" data-click="hc17">🔄 카메라: 후면</button>
+        <button class="btn-secondary" data-click="hc18">🌙 절전 화면</button>
       </div>
-      <audio id="remoteAudio" autoplay playsinline></audio>
+      <label class="row"><input id="camMic" type="checkbox" checked data-change="hc19" /> 카메라 마이크 송출 (음성 포함)</label><button id="btnCamSpeaker" class="btn-secondary" data-click="hc20">🔊 수신 음성 ON</button><p style="font-size:.75rem;color:var(--muted);">화면 잠금 없이 Safari/Chrome을 전면에 유지하세요. 최대 뷰어 2대. 인증 링크는 비밀번호처럼 관리하세요.</p>
     </section>
 
     <!-- 뷰어 모드 -->
     <section id="viewSection" class="card flex-col hidden">
       <div class="row">
         <div class="col">
-          <label>접속할 카메라 ID</label>
-          <input id="targetCamId" placeholder="예: cam-abc12" />
+          <label for="targetCamId">카메라 인증 링크 또는 ID</label>
+          <input id="targetCamId" placeholder="인증 링크 전체 붙여넣기" autocomplete="off" spellcheck="false" />
+          <label for="targetPairKey">인증키 (링크에 포함됨)</label><input id="targetPairKey" type="password" autocomplete="off" />
         </div>
         <div style="display:flex; gap:6px; align-self:flex-end;">
-          <button class="btn-primary" onclick="connectToCamera()">🔌 연결하기</button>
-          <button id="btnDisconnectView" class="btn-danger" onclick="disconnectViewer()" disabled>✖ 끊기</button>
+          <button class="btn-primary" data-click="hc21">🔌 연결하기</button>
+          <button id="btnDisconnectView" class="btn-danger" data-click="hc22" disabled>✖ 끊기</button>
         </div>
       </div>
 
-      <div id="viewVideoWrap" class="video-wrap" onclick="requestKeyFrameFromCam()">
-        <canvas id="remoteCanvas"></canvas>
-        <video id="remoteVideo" autoplay playsinline muted class="hidden"></video>
+      <div id="viewVideoWrap" class="video-wrap" data-click="hc23">
+        <video id="remoteVideo" autoplay playsinline muted></video>
         <canvas id="overlayCanvas"></canvas>
         <div id="viewHud" class="video-hud">영상 수신 대기 중</div>
       </div>
       <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
-        <span>* iOS·Android 하이브리드 초저지연 스트리밍 (화면 탭 시 키프레임 즉시 갱신)</span>
-        <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" onclick="unmuteRemoteAudio()">🔊 소리 켜기</button>
+        <span>* 표준 WebRTC · 화면 탭 시 재생 복구</span>
+        <button class="btn-secondary" style="padding:2px 8px; font-size:0.72rem;" data-click="hc24">🔊 소리 켜기</button>
       </div>
 
       <div class="controls-grid">
-        <button id="btnZoom" class="btn-secondary" onclick="toggleViewerZoom()">🔍 1:1 원배율 OFF</button>
-        <button id="btnRotate" class="btn-secondary" onclick="rotateViewerVideo()">🔄 화면 회전 (0°)</button>
-        <button id="btnFit" class="btn-secondary" onclick="toggleViewerFit()">⛶ 화면 맞춤 (전체)</button>
-        <button id="btnPtt" class="btn-secondary" onmousedown="startTalk()" onmouseup="stopTalk()" ontouchstart="startTalk()" ontouchend="stopTalk()">🎙️ 눌러서 말하기</button>
-        <button id="btnRec" class="btn-secondary" onclick="toggleRecord()">⏺️ 수동 녹화</button>
-        <button id="btnSnapshot" class="btn-secondary" onclick="takeSnapshot()">📸 스냅샷</button>
-        <button id="btnAi" class="btn-secondary" onclick="toggleAI()">🤖 AI 감지 OFF</button>
-        <button id="btnNight" class="btn-secondary" onclick="toggleNightVision()">🌃 야간보정 OFF</button>
-        <button class="btn-secondary" onclick="sendCommand('switch_cam')">📷 전/후면 전환</button>
-        <button class="btn-secondary" onclick="sendCommand('toggle_torch')">🔦 보조조명</button>
+        <button id="btnZoom" class="btn-secondary" data-click="hc25">🔍 1:1 원배율 OFF</button>
+        <button id="btnRotate" class="btn-secondary" data-click="hc26">🔄 화면 회전 (0°)</button>
+        <button id="btnFit" class="btn-secondary" data-click="hc27">⛶ 화면 맞춤 (전체)</button>
+        <button id="btnPtt" class="btn-secondary">🎙️ 눌러서 말하기</button>
+        <button id="btnRec" class="btn-secondary" data-click="hc28">⏺️ 수동 녹화</button>
+        <button id="btnSnapshot" class="btn-secondary" data-click="hc29">📸 스냅샷</button>
+        <button id="btnAi" class="btn-secondary" data-click="hc30">🤖 AI 감지 OFF</button>
+        <button id="btnNight" class="btn-secondary" data-click="hc31">🌃 야간보정 OFF</button>
+        <button class="btn-secondary" data-click="hc32">📷 전/후면 전환</button>
+        <button class="btn-secondary" data-click="hc33">🔦 보조조명</button>
       </div>
     </section>
 
     <!-- 플레이백 보관함 -->
     <section id="playbackSection" class="card hidden">
       <div class="row" style="justify-content:space-between; margin-bottom:10px;">
-        <strong>🎞️ 녹화된 이벤트 / 플레이백</strong>
-        <button class="btn-danger" style="padding:4px 8px; font-size:0.75rem;" onclick="clearClips()">전체 삭제</button>
+        <strong>🎞️ 녹화된 이벤트 / 플레이백 (최근 30개 / 최대 250 MiB)</strong>
+        <button class="btn-danger" style="padding:4px 8px; font-size:0.75rem;" data-click="hc34">전체 삭제</button>
       </div>
       <video id="playbackPlayer" controls playsinline style="width:100%; border-radius:8px; background:#000; margin-bottom:10px;" class="hidden"></video>
       <div id="clipList" style="max-height:220px; overflow-y:auto;"></div>
@@ -228,1478 +232,174 @@
   </main>
 
   <script>
-    let peer = null;
-    let currentCall = null;
-    let dataConn = null;   // 제어 + 코덱 협상용 (reliable: true)
-    let streamConn = null; // 고속 비디오 바이너리 스트리밍 전용 (reliable: false)
-    let localStream = null;
-    let currentFacing = 'environment';
-    let isSwitchingCam = false;
-    let isCameraStoppedByUser = false;
-    let wakeLock = null;
-    let initTimer = null;
-    let renderLoopId = null;
-    let viewHudTimer = null;
-    let statsTimer = null;
+'use strict';
+const $ = id => document.getElementById(id);
+const STUN = [{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:stun.l.google.com:19302'}];
+const MAX_VIEWERS=2, MAX_CLIPS=30, MAX_BYTES=250*1024*1024, NIGHT='brightness(1.55) contrast(1.1) saturate(.8)';
+let mode='cam', peer=null, peerEpoch=0, peerBusy=false, peerRetry=0, peerTimer=0, peerReadyTimer=0;
+let localStream=null, broadcasting=false, cameraBusy=false, cameraEpoch=0, facing='environment', wakeLock=null, wakePending=false;
+let camSessions=new Map(), viewSession=null, wantView=false, retryTimer=0, retryDelay=1000, viewTarget=null;
+let cameraId='', pairKey='', iceConfig=null, iceRefreshAt=0, iceBusy=false, lastCameraRecover=0;
+let rotation=0, zoom=false, cover=false, night=false, torch=false, speaker=false;
+let pttHeld=false, pttEpoch=0, micTrack=null, micRequest=null;
+let aiEnabled=false, aiEpoch=0, aiTimer=0, cocoModel=null, modelPromise=null, predictions=[], lastDetection=0, lastAuto=0;
+let clipGeneration=0;let recording=null, dbPromise=null, clipURL=null, statsPrev=null, lastFrame=0, lastVideoTime=-1, frameCallback=null;
+function setStatus(t,s='warn'){ $('statusText').textContent=t; $('statusDot').className='dot '+s; }
+function toggleSection(id){$(id).classList.toggle('hidden');}
+function randomHex(n=16){return Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');}
+function storageGet(k){try{return localStorage.getItem(k);}catch{return null;}}
+function storageSet(k,v){try{localStorage.setItem(k,v);}catch{}}
+function storageRemove(k){try{localStorage.removeItem(k);}catch{}}
+function safeClose(x){try{x?.close();}catch{}}
+function stopTrack(t){try{t?.stop();}catch{}}
+function stopStream(s){s?.getTracks().forEach(stopTrack);}
+function videoLive(s){return !!s?.getVideoTracks().some(t=>t.readyState==='live');}
+function validId(s){return /^cam-[a-f0-9]{32}$/.test(s);}
+function validKey(s){return /^[a-f0-9]{64}$/.test(s);}
+function validNonce(s){return typeof s==='string' && /^[a-f0-9]{32}$/.test(s);}
+function validProof(s){return typeof s==='string' && /^[a-f0-9]{64}$/.test(s);}
+function equal(a,b){if(!validProof(a)||!validProof(b))return false;let x=0;for(let i=0;i<a.length;i++)x|=a.charCodeAt(i)^b.charCodeAt(i);return x===0;}
+async function proof(key,context,role){const enc=new TextEncoder();const k=await crypto.subtle.importKey('raw',enc.encode(key),{name:'HMAC',hash:'SHA-256'},false,['sign']);const p=await crypto.subtle.sign('HMAC',k,enc.encode(JSON.stringify([role,...context])));return Array.from(new Uint8Array(p),x=>x.toString(16).padStart(2,'0')).join('');}
+function identity(renew=false){cameraId=storageGet('homecam_v54_id')||'';pairKey=storageGet('homecam_v54_pair')||'';if(renew||!validId(cameraId)||!validKey(pairKey)){cameraId='cam-'+randomHex();pairKey=randomHex(32);storageSet('homecam_v54_id',cameraId);storageSet('homecam_v54_pair',pairKey);}$('myCamId').value=cameraId;}
+function copyShareLink(){if(mode!=='cam'||!cameraId)return;const url=new URL(location.href);url.search='';url.hash=new URLSearchParams({id:cameraId,key:pairKey}).toString();const value=url.toString();if(navigator.clipboard?.writeText)navigator.clipboard.writeText(value).then(()=>alert('인증 링크 복사 완료. 신뢰하는 기기에만 전달하세요.')).catch(()=>window.prompt('인증 링크를 복사하세요.',value));else window.prompt('인증 링크를 복사하세요.',value);}
+function rotateIdentity(){if(!confirm('기존 접속 링크를 폐기하고 새 링크를 발급할까요?'))return;closeAllCam();identity(true);initPeer();}
+function loadTurnInputs(){ $('turnEndpoint').value=storageGet('homecam_v54_endpoint')||''; $('chkForceRelay').checked=storageGet('homecam_v54_relay')==='1'; }
+function normalizeServers(raw){if(!Array.isArray(raw))raw=[raw];return raw.filter(s=>s&& (typeof s.urls==='string'||Array.isArray(s.urls)) && (Array.isArray(s.urls)?s.urls:[s.urls]).every(u=>typeof u==='string'&&/^(stun|stuns|turn|turns):/i.test(u))).map(s=>({urls:s.urls,...(s.username?{username:s.username,credential:s.credential}: {})}));}
+function hasTurn(servers){return servers.some(s=>(Array.isArray(s.urls)?s.urls:[s.urls]).some(u=>/^turns?:/i.test(u)));}
+async function fetchIce(){let servers=STUN.slice(), ttl=3600;const path=$('turnEndpoint').value.trim(), manual=$('turnUrl').value.trim(), force=$('chkForceRelay').checked;
+ if(path){const u=new URL(path,location.origin);if(u.origin!==location.origin)throw Error('TURN 발급 주소는 동일 출처만 허용합니다.');const ac=new AbortController(), t=setTimeout(()=>ac.abort(),8000);try{const r=await fetch(u,{credentials:'same-origin',cache:'no-store',signal:ac.signal});if(!r.ok)throw Error('TURN 발급 HTTP '+r.status);const j=await r.json();const added=normalizeServers(j.iceServers);if(!hasTurn(added))throw Error('TURN 서버 정보 없음');servers.push(...added);ttl=Math.min(86400,Math.max(60,Number(j.ttl)||3600));}finally{clearTimeout(t);}}
+ else if(manual){if(!/^turns?:/i.test(manual)||!$('turnUser').value.trim()||!$('turnCredential').value)throw Error('TURN 주소·사용자·단기 비밀번호를 모두 입력하세요.');servers.push({urls:manual,username:$('turnUser').value.trim(),credential:$('turnCredential').value});}
+ if(force&&!hasTurn(servers))throw Error('강제 릴레이에는 TURN 자격 증명이 필요합니다.');
+ $('turnBadge').textContent=hasTurn(servers)?(force?'TURN 강제':'TURN 사용 가능'):'STUN 전용';iceRefreshAt=path?Date.now()+ttl*1000*.65:0;return {iceServers:servers,iceTransportPolicy:force?'relay':'all'};
+}
+function saveTurnKeys(){const p=$('turnEndpoint').value.trim();try{if(p&&new URL(p,location.origin).origin!==location.origin)throw Error('동일 출처 주소만 허용됩니다.');}catch(e){return alert(e.message);}storageSet('homecam_v54_endpoint',p);storageSet('homecam_v54_relay',$('chkForceRelay').checked?'1':'0');$('turnSettingsSection').classList.add('hidden');initPeer();}
+function clearTurnKeys(){['homecam_v54_endpoint','homecam_v54_relay','cf_turn_key_id','cf_turn_api_token','cf_force_relay'].forEach(storageRemove);['turnEndpoint','turnUrl','turnUser','turnCredential'].forEach(id=>$(id).value='');$('chkForceRelay').checked=false;initPeer();}
+async function refreshIce(){if(iceBusy||!iceRefreshAt||Date.now()<iceRefreshAt)return;iceBusy=true;const p=peer;try{const cfg=await fetchIce();if(p!==peer||!p||p.destroyed)return;iceConfig=cfg;p.options.config=cfg;const all=[...camSessions.values(),...(viewSession?[viewSession]:[])];let failed=false;for(const s of all)for(const c of [s.conn,s.call])if(c?.peerConnection)try{c.peerConnection.setConfiguration(cfg);}catch{failed=true;}if(failed){setStatus('TURN 갱신: 세션 재연결','warn');initPeer();}}catch(e){iceRefreshAt=Date.now()+30000;setStatus('TURN 갱신 실패: '+e.message,'warn');}finally{iceBusy=false;}}
+function schedulePeer(){if(peerTimer)return;peerTimer=setTimeout(()=>{peerTimer=0;initPeer();},Math.min(30000,1000*2**Math.min(peerRetry++,5)));}
+async function initPeer(){const epoch=++peerEpoch;clearTimeout(peerTimer);peerTimer=0;clearTimeout(peerReadyTimer);clearTimeout(retryTimer);retryTimer=0;peerBusy=true;const old=peer;peer=null;closeAllCam();closeView(false);try{old?.destroy();}catch{};
+ if(!window.isSecureContext||!crypto.subtle){peerBusy=false;return setStatus('HTTPS 주소에서 실행하세요.','err');}if(typeof Peer==='undefined'){peerBusy=false;return setStatus('PeerJS 라이브러리 로딩 실패. 새로고침하세요.','err');}
+ try{const cfg=await fetchIce();if(epoch!==peerEpoch)return;iceConfig=cfg;const id=mode==='cam'?cameraId:'view-'+randomHex();const p=new Peer(id,{secure:true,debug:0,pingInterval:5000,config:cfg,referrerPolicy:'no-referrer'});peer=p;setStatus('시그널링 접속 중...');
+ peerReadyTimer=setTimeout(()=>{if(peer===p&&!p.open){peerBusy=false;schedulePeer();}},12000);
+ p.on('open',()=>{if(peer!==p)return;clearTimeout(peerReadyTimer);peerBusy=false;peerRetry=0;setStatus(mode==='cam'?(broadcasting?'송출 준비 완료 · 뷰어 대기':'준비 완료 · 송출 시작을 누르세요'):'뷰어 준비 완료','ok');if(mode==='view'&&wantView)scheduleView(0);});
+ p.on('connection',c=>{if(peer!==p||mode!=='cam'||c.label!=='homecam-control-v54'||!broadcasting||!videoLive(localStream)){safeClose(c);return;}acceptControl(c);});
+ p.on('call',c=>{if(peer!==p||mode!=='view'){safeClose(c);return;}acceptMedia(c);});
+ p.on('disconnected',()=>{if(peer!==p)return;peerBusy=false;setStatus('시그널링 단절 · 복구 중');setTimeout(()=>{if(peer===p&&p.disconnected&&!p.destroyed)try{p.reconnect();}catch{schedulePeer();}},1000);});
+ p.on('close',()=>{if(peer===p){peerBusy=false;schedulePeer();}});
+ p.on('error',e=>{if(peer!==p)return;peerBusy=false;clearTimeout(peerReadyTimer);if(e.type==='unavailable-id'&&mode==='cam'){setStatus('카메라 ID 사용 중. 다른 탭을 닫거나 새 ID를 발급하세요.','err');return;}if(e.type==='peer-unavailable'&&mode==='view'){failView(viewSession,'카메라를 찾을 수 없음');return;}setStatus('연결 오류: '+e.type,'err');if(!p.open)schedulePeer();});
+ }catch(e){if(epoch===peerEpoch){peerBusy=false;setStatus('연결 설정 오류: '+e.message,'err');if($('turnEndpoint').value.trim())schedulePeer();}}
+}
+function send(c,m){if(c?.open)try{c.send(m);return true;}catch{}return false;}
+function attachConn(s,fail){s.conn.on('close',()=>fail(s,'제어 연결 종료'));s.conn.on('error',()=>fail(s,'제어 연결 오류'));}
+function closeCamSession(s){if(!s||s.closed)return;s.closed=true;clearTimeout(s.timeout);camSessions.delete(s.conn);safeClose(s.call);safeClose(s.conn);if(s.audio){s.audio.pause();s.audio.srcObject=null;s.audio.remove();}updateCamHud();}
+function closeAllCam(){for(const s of [...camSessions.values()])closeCamSession(s);}
+function acceptControl(conn){if(camSessions.size>=MAX_VIEWERS+4){safeClose(conn);return;}const s={conn,phase:'hello',closed:false,auth:false,lastPong:Date.now(),call:null,timeout:setTimeout(()=>closeCamSession(s),10000)};camSessions.set(conn,s);attachConn(s,closeCamSession);conn.on('data',async d=>{if(s.closed||!d||typeof d!=='object'||Array.isArray(d))return;try{
+ if(s.phase==='hello'&&d.cmd==='hello'&&validNonce(d.nonce)){s.phase='challenge-pending';const nonce=randomHex();s.context=[cameraId,conn.peer,d.nonce,nonce];const mac=await proof(pairKey,s.context,'camera');if(s.closed)return;s.phase='proof';send(conn,{cmd:'challenge',nonce,mac});return;}
+ if(s.phase==='proof'&&d.cmd==='proof'){s.phase='verifying';const expected=await proof(pairKey,s.context,'viewer');if(s.closed)return;if(!equal(expected,d.mac)){send(conn,{cmd:'denied'});setTimeout(()=>closeCamSession(s),200);return;}if([...camSessions.values()].filter(x=>x.auth&&!x.closed).length>=MAX_VIEWERS||!broadcasting||!videoLive(localStream)){send(conn,{cmd:'busy'});setTimeout(()=>closeCamSession(s),200);return;}s.auth=true;s.phase='authorized';clearTimeout(s.timeout);s.ticket=await proof(pairKey,s.context,'media');if(s.closed||!broadcasting||!videoLive(localStream))return closeCamSession(s);send(conn,{cmd:'ready',audio:localStream.getAudioTracks().length>0});startCamCall(s);updateCamHud();return;}
+ if(!s.auth)return;if(d.cmd==='ping'){s.lastPong=Date.now();send(conn,{cmd:'pong'});}else if(d.cmd==='switch_cam'){if(Date.now()-(s.lastCommand||0)>1500){s.lastCommand=Date.now();switchCameraDevice();}}else if(d.cmd==='toggle_torch'){if(Date.now()-(s.lastTorch||0)>1000){s.lastTorch=Date.now();toggleTorch();}}
+ }catch{closeCamSession(s);}});}
+function startCamCall(s){if(s.closed||!s.auth||!peer||!videoLive(localStream))return closeCamSession(s);const call=peer.call(s.conn.peer,localStream,{metadata:{protocol:'homecam-v54',ticket:s.ticket}});if(!call)return closeCamSession(s);s.call=call;watchPC(s,call,()=>closeCamSession(s));call.on('close',()=>{if(s.call===call)closeCamSession(s);});call.on('error',()=>closeCamSession(s));call.on('stream',stream=>{if(s.closed)return;if(!s.audio){s.audio=document.createElement('audio');s.audio.autoplay=true;s.audio.setAttribute('playsinline','');s.audio.style.display='none';$('camSection').append(s.audio);}s.audio.srcObject=stream;s.audio.muted=!speaker;if(speaker)s.audio.play().catch(()=>{});});applyBitrate(call);}
+function watchPC(s,c,failed){const pc=c?.peerConnection;if(!pc)return;let since=0;pc.addEventListener('iceconnectionstatechange',()=>{if(s.closed)return;const st=pc.iceConnectionState;if(st==='failed')failed();else if(st==='disconnected'){since=Date.now();const marker=since;setTimeout(()=>{if(!s.closed&&since===marker&&pc.iceConnectionState==='disconnected')failed();},10000);}else since=0;});}
+function updateCamHud(){if(!broadcasting||!localStream)return;const t=localStream.getVideoTracks()[0],v=t?.getSettings()||{};const count=[...camSessions.values()].filter(s=>s.auth&&!s.closed).length;$('camHud').textContent=`${facing==='user'?'전면':'후면'} ${v.width||'?'}×${v.height||'?'} · ${Math.round(v.frameRate||0)}fps · 뷰어 ${count}/${MAX_VIEWERS}`;}
+async function applyBitrate(call){const sender=call?.peerConnection?.getSenders().find(s=>s.track?.kind==='video');if(!sender)return;try{const p=sender.getParameters();if(!p.encodings?.length)return;p.encodings[0].maxBitrate=Number($('bitrateSelect').value);p.encodings[0].maxFramerate=Number($('fpsSelect').value);await sender.setParameters(p);}catch{/* Native WebRTC retains its own congestion control. */}}
+async function requestScreenWakeLock(){if(mode!=='cam'||!broadcasting||document.hidden||wakeLock||wakePending||!navigator.wakeLock)return;wakePending=true;try{const lock=await navigator.wakeLock.request('screen');if(mode!=='cam'||!broadcasting){await lock.release();return;}wakeLock=lock;lock.addEventListener('release',()=>{if(wakeLock===lock)wakeLock=null;});}catch{}finally{wakePending=false;}}
+function releaseWake(){const w=wakeLock;wakeLock=null;w?.release().catch(()=>{});}
+function updateCamButtons(){ $('btnStartCam').disabled=cameraBusy||broadcasting;$('btnStopCam').disabled=!broadcasting&&!cameraBusy;$('btnStartCam').textContent=broadcasting?'● 송출 중':'▶ 송출 시작';$('btnStartCam').className=broadcasting?'btn-success':'btn-primary';$('btnCamFacing').disabled=cameraBusy; }
+function cameraConstraints(){const [a,b]=$('resSelect').value.split('x').map(Number), portrait=$('orientSelect').value==='portrait';return {facingMode:{ideal:facing},width:{ideal:portrait?b:a},height:{ideal:portrait?a:b},frameRate:{ideal:Number($('fpsSelect').value),max:Number($('fpsSelect').value)}};}
+async function startCamera(){if(mode!=='cam'||cameraBusy||broadcasting)return;const e=++cameraEpoch;cameraBusy=true;updateCamButtons();setStatus('카메라 권한 확인 중');let stream=null;try{if(!navigator.mediaDevices?.getUserMedia)throw Error('HTTPS 또는 카메라 권한을 확인하세요.');try{stream=await navigator.mediaDevices.getUserMedia({video:cameraConstraints(),audio:$('camMic').checked?{echoCancellation:true,noiseSuppression:true}:false});}catch(err){if(!$('camMic').checked||!['NotAllowedError','NotFoundError','NotReadableError','OverconstrainedError'].includes(err.name))throw err;stream=await navigator.mediaDevices.getUserMedia({video:cameraConstraints(),audio:false});if(e===cameraEpoch){$('camMic').checked=false;setStatus('마이크 미사용 · 영상만 송출');}}
+ if(e!==cameraEpoch||mode!=='cam'){stopStream(stream);return;}localStream=stream;broadcasting=true;bindLocalTracks(stream);const v=$('localVideo');v.srcObject=stream;v.style.transform=facing==='user'?'scaleX(-1)':'none';v.play().catch(()=>{});speaker=true;$('btnCamSpeaker').textContent='🔊 수신 음성 ON';requestScreenWakeLock();updateCamHud();setStatus('카메라 송출 준비 완료 · 인증된 뷰어만 연결','ok');if(!peer&&!peerBusy)initPeer();
+ }catch(err){stopStream(stream);if(e===cameraEpoch){broadcasting=false;localStream=null;setStatus('카메라 실행 실패: '+err.message,'err');}}finally{if(e===cameraEpoch){cameraBusy=false;updateCamButtons();}}}
+function bindLocalTracks(s){for(const t of s.getTracks())t.addEventListener('ended',()=>{if(broadcasting&&localStream===s&&mode==='cam'&&!cameraBusy){setStatus('카메라/마이크 트랙 종료 · 복구 시도');recoverCamera();}});}
+function stopCamera(){++cameraEpoch;broadcasting=false;cameraBusy=false;closeAllCam();stopStream(localStream);localStream=null;const v=$('localVideo');v.pause();v.srcObject=null;releaseWake();torch=false;$('torchOverlay').style.opacity='0';$('oledOverlay').classList.add('hidden');$('camVideoWrap').style.opacity='1';updateCamButtons();$('camHud').textContent='카메라 꺼짐';if(mode==='cam')setStatus('송출 중지됨');}
+async function restartCameraStream(){if(!broadcasting||mode!=='cam'||cameraBusy)return;const e=++cameraEpoch;cameraBusy=true;updateCamButtons();const old=localStream;const oldVideo=old.getVideoTracks();oldVideo.forEach(stopTrack);let fresh=null;try{fresh=await navigator.mediaDevices.getUserMedia({video:cameraConstraints(),audio:false});if(e!==cameraEpoch||!broadcasting){stopStream(fresh);return;}const track=fresh.getVideoTracks()[0];if(!track)throw Error('영상 트랙 없음');const combined=new MediaStream([track,...old.getAudioTracks().filter(t=>t.readyState==='live')]);localStream=combined;bindLocalTracks(combined);$('localVideo').srcObject=combined;$('localVideo').style.transform=facing==='user'?'scaleX(-1)':'none';$('localVideo').play().catch(()=>{});for(const s of [...camSessions.values()]){if(!s.auth||!s.call)continue;const sender=s.call.peerConnection?.getSenders().find(x=>x.track?.kind==='video');try{if(!sender)throw Error('sender');await sender.replaceTrack(track);applyBitrate(s.call);}catch{closeCamSession(s);}}if(e!==cameraEpoch)return;updateCamHud();setStatus('카메라 설정 변경 완료','ok');}catch(err){stopStream(fresh);if(e===cameraEpoch){stopCamera();setStatus('카메라 전환 실패 · 다시 송출 시작: '+err.message,'err');}}finally{if(e===cameraEpoch){cameraBusy=false;updateCamButtons();}}}
+function updateBitrate(){for(const s of camSessions.values())applyBitrate(s.call);}
+function switchCameraDevice(){if(cameraBusy)return;facing=facing==='user'?'environment':'user';$('btnCamFacing').textContent='🔄 카메라: '+(facing==='user'?'전면':'후면');if(broadcasting)restartCameraStream();}
+function recoverCamera(){if(!broadcasting||cameraBusy||document.hidden||Date.now()-lastCameraRecover<10000)return;lastCameraRecover=Date.now();stopCamera();startCamera();}
+function changeMic(){if(broadcasting){stopCamera();startCamera();}}
+async function toggleTorch(){if(!broadcasting)return;const t=localStream?.getVideoTracks()[0];try{if(t?.getCapabilities?.().torch){await t.applyConstraints({advanced:[{torch:!torch}]});torch=!torch;return;}}catch{}torch=!torch;$('torchOverlay').style.opacity=torch?'.85':'0';}
+function toggleOled(show){if(!broadcasting&&show)return;$('oledOverlay').classList.toggle('hidden',!show);$('camVideoWrap').style.opacity=show?'0.01':'1';if(!show)requestScreenWakeLock();}
+function enableCamSpeaker(){speaker=!speaker;$('btnCamSpeaker').textContent=speaker?'🔊 수신 음성 ON':'🔇 수신 음성 OFF';for(const s of camSessions.values())if(s.audio){s.audio.muted=!speaker;if(speaker)s.audio.play().catch(()=>{});}}
+function switchMode(next){if(next===mode)return;wantView=false;clearTimeout(retryTimer);retryTimer=0;closeView(false);stopCamera();mode=next;$('tabCam').classList.toggle('active',mode==='cam');$('tabView').classList.toggle('active',mode==='view');$('camSection').classList.toggle('hidden',mode!=='cam');$('viewSection').classList.toggle('hidden',mode!=='view');initPeer();}
+function closeView(show=true){const s=viewSession;viewSession=null;if(s){s.closed=true;clearTimeout(s.timeout);safeClose(s.call);safeClose(s.conn);stopStream(s.silent);try{s.osc?.stop();}catch{}s.ctx?.close().catch(()=>{});}stopTalk(true);stopRecording();stopAIloop();const v=$('remoteVideo');v.pause();v.srcObject=null;v.muted=true;$('overlayCanvas').getContext('2d').clearRect(0,0,$('overlayCanvas').width,$('overlayCanvas').height);lastFrame=0;lastVideoTime=-1;statsPrev=null;if(frameCallback!==null&&v.cancelVideoFrameCallback)try{v.cancelVideoFrameCallback(frameCallback);}catch{}frameCallback=null;$('btnDisconnectView').disabled=!wantView;if(show){$('viewHud').textContent='연결 종료됨';$('netInfo').textContent='경로: 종료';setStatus('뷰어 연결 종료');}}
+function disconnectViewer(){wantView=false;viewTarget=null;clearTimeout(retryTimer);retryTimer=0;closeView();}
+function scheduleView(ms){if(!wantView||mode!=='view'||retryTimer)return;retryTimer=setTimeout(()=>{retryTimer=0;if(!wantView||mode!=='view')return;if(!peer?.open){scheduleView(2000);return;}openViewSession();},ms);}
+function failView(s,reason,permanent=false){if(!s||s!==viewSession||s.closed)return;if(permanent){wantView=false;viewTarget=null;}closeView(false);setStatus(reason+(wantView?' · 자동 재연결 중':''),'err');$('viewHud').textContent='영상 연결 없음';if(wantView){scheduleView(retryDelay);retryDelay=Math.min(30000,retryDelay*2);}}
+function parsePair(value){try{const u=new URL(value);const q=new URLSearchParams(u.hash.slice(1));const id=q.get('id'),key=q.get('key');if(validId(id)&&validKey(key))return {id,key};}catch{}return null;}
+function connectToCamera(){if(mode!=='view')return;const raw=$('targetCamId').value.trim(), parsed=parsePair(raw);const id=parsed?.id||raw,key=parsed?.key||$('targetPairKey').value.trim();if(!validId(id)||!validKey(key))return alert('새 버전의 인증 링크 전체를 붙여넣거나 카메라 ID와 인증키를 입력하세요.');$('targetCamId').value=id;$('targetPairKey').value=key;wantView=true;viewTarget={id,key};retryDelay=1000;clearTimeout(retryTimer);retryTimer=0;closeView(false);$('btnDisconnectView').disabled=false;setStatus('인증 연결 시도 중');if(peer?.open)openViewSession();else scheduleView(0);}
+function openViewSession(){if(!wantView||!viewTarget||!peer?.open||viewSession)return;const p=peer, target={...viewTarget};let c;try{c=p.connect(target.id,{label:'homecam-control-v54',reliable:true,serialization:'json'});}catch(e){setStatus('접속 실패: '+e.message,'err');scheduleView(retryDelay);retryDelay=Math.min(30000,retryDelay*2);return;}if(!c){scheduleView(3000);return;}const s={conn:c, target, phase:'hello',nonce:randomHex(),auth:false,closed:false,lastPong:Date.now(),lastPing:0,started:Date.now(),call:null,timeout:0};viewSession=s;s.timeout=setTimeout(()=>failView(s,'인증 또는 영상 응답 시간 초과'),20000);attachConn(s,failView);c.on('open',()=>{if(s!==viewSession)return;send(c,{cmd:'hello',nonce:s.nonce});});c.on('data',async d=>{if(s!==viewSession||s.closed||!d||typeof d!=='object')return;try{if(d.cmd==='denied')return failView(s,'인증키 불일치',true);if(d.cmd==='busy')return failView(s,'카메라 사용 중 또는 송출 중지');if(s.phase==='hello'&&d.cmd==='challenge'&&validNonce(d.nonce)){s.phase='verifying';const context=[target.id,p.id,s.nonce,d.nonce];const expected=await proof(target.key,context,'camera');if(s!==viewSession)return;if(!equal(expected,d.mac))return failView(s,'카메라 인증 실패 · 링크 확인',true);s.ticket=await proof(target.key,context,'media');const mac=await proof(target.key,context,'viewer');if(s!==viewSession)return;s.phase='proof-sent';send(c,{cmd:'proof',mac});return;}if(s.phase==='proof-sent'&&d.cmd==='ready'){s.auth=true;s.phase='ready';setStatus('인증 성공 · 영상 연결 중');return;}if(d.cmd==='pong'&&s.auth)s.lastPong=Date.now();}catch(e){failView(s,'인증 오류: '+e.message);}});}
+function silentAudio(s){try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;s.ctx=new AC();const dst=s.ctx.createMediaStreamDestination(),osc=s.ctx.createOscillator(),g=s.ctx.createGain();g.gain.value=0;osc.connect(g);g.connect(dst);osc.start();s.osc=osc;s.silent=dst.stream;return dst.stream;}catch{return null;}}
+function acceptMedia(call){const s=viewSession;if(!s||s.closed||s.call||!['proof-sent','ready'].includes(s.phase)||call.peer!==s.target.id||call.metadata?.protocol!=='homecam-v54'||!equal(s.ticket,call.metadata.ticket)){safeClose(call);return;}s.auth=true;s.call=call;const stream=silentAudio(s);try{call.answer(stream||undefined);}catch(e){return failView(s,'미디어 응답 실패: '+e.message);}watchPC(s,call,()=>failView(s,'영상 ICE 연결 실패'));call.on('close',()=>failView(s,'영상 연결 종료'));call.on('error',()=>failView(s,'영상 연결 오류'));call.on('stream',remote=>{if(s!==viewSession||s.closed)return;const v=$('remoteVideo');if(v.srcObject!==remote){stopRecording();v.srcObject=remote;}v.muted=true;v.play().catch(()=>{setStatus('화면 또는 소리 켜기를 눌러 재생하세요.');});for(const track of remote.getVideoTracks())track.addEventListener('ended',()=>failView(s,'원격 영상 종료'));if(videoLive(remote)){clearTimeout(s.timeout);s.lastPong=Date.now();s.started=Date.now();lastFrame=Date.now();lastVideoTime=-1;retryDelay=1000;trackFrames(s);startAIloop();setStatus('인증된 영상 수신 중','ok');$('viewHud').textContent='영상 수신 시작';}});}
+function trackFrames(s){const v=$('remoteVideo');if(!v.requestVideoFrameCallback||frameCallback!==null)return;const f=()=>{if(s!==viewSession||s.closed)return;frameCallback=null;lastFrame=Date.now();frameCallback=v.requestVideoFrameCallback(f);};frameCallback=v.requestVideoFrameCallback(f);}
+function requestKeyFrameFromCam(){const v=$('remoteVideo');v.play().catch(()=>{});if(wantView&&!viewSession)scheduleView(0);}
+function unmuteRemoteAudio(){const v=$('remoteVideo');v.muted=false;v.play().catch(()=>setStatus('재생 권한을 확인하세요.','warn'));viewSession?.ctx?.resume().catch(()=>{});}
+function sendCommand(cmd){if(!viewSession?.auth||!send(viewSession.conn,{cmd}))alert('인증된 카메라와 먼저 연결하세요.');}
+async function startTalk(ev){ev?.preventDefault();const s=viewSession;if(!s?.call||!s.auth||!s.silent){setStatus('음성 연결 미지원 또는 연결 전 상태','warn');return;}const sender=s.call.peerConnection?.getSenders().find(x=>x.track?.kind==='audio');if(!sender){setStatus('카메라 음성 송출을 켜야 양방향 음성을 사용할 수 있습니다.','warn');return;}if(pttHeld)return;pttHeld=true;const e=++pttEpoch;$('btnPtt').classList.add('btn-active');$('btnPtt').textContent='🎙️ 마이크 준비 중';s.ctx?.resume().catch(()=>{});try{if(!micTrack||micTrack.readyState!=='live'){if(!micRequest)micRequest=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false}).then(st=>{const t=st.getAudioTracks()[0];t.enabled=false;return t;});const req=micRequest;micRequest=null;const t=await req;if(e!==pttEpoch||!pttHeld||s!==viewSession){if(t!==micTrack)stopTrack(t);return;}micTrack=t;}if(e!==pttEpoch||!pttHeld||s!==viewSession)return;micTrack.enabled=false;await sender.replaceTrack(micTrack);if(e!==pttEpoch||!pttHeld||s!==viewSession){if(micTrack)micTrack.enabled=false;return;}micTrack.enabled=true;$('btnPtt').textContent='🔊 말하는 중...';}catch(err){micRequest=null;stopTalk(true);setStatus('마이크 오류: '+err.message,'warn');}}
+function stopTalk(release=false){pttHeld=false;++pttEpoch;if(micTrack){micTrack.enabled=false;stopTrack(micTrack);micTrack=null;}if(release)micRequest=null;$('btnPtt').classList.remove('btn-active');$('btnPtt').textContent='🎙️ 눌러서 말하기';}
+function applyViewerTransform(){const v=$('remoteVideo'),o=$('overlayCanvas'),w=$('viewVideoWrap');w.classList.toggle('zoomed',zoom);w.classList.toggle('tall',!zoom&&cover);const ratio=(v.videoWidth&&v.videoHeight)?v.videoWidth/v.videoHeight:16/9;const quarter=rotation%180!==0;const cw=w.clientWidth||1,ch=w.clientHeight||1;const fitted=cover?Math.max(cw/ratio,ch):Math.min(cw/ratio,ch);const W=ratio*fitted,H=fitted;const fit=quarter&&!zoom?Math.min(cw/H,ch/W):1;const scale=Number.isFinite(fit)&&fit>0?fit:1;if(zoom){v.style.width=(v.videoWidth||w.clientWidth)+'px';v.style.height=(v.videoHeight||w.clientHeight)+'px';}else{v.style.width='100%';v.style.height='100%';}v.style.objectFit=zoom?'none':cover?'cover':'contain';v.style.transform=`rotate(${rotation}deg) scale(${scale})`;o.style.transform=v.style.transform;o.style.objectFit=v.style.objectFit;$('btnZoom').textContent='🔍 1:1 원배율 '+(zoom?'ON':'OFF');$('btnZoom').classList.toggle('btn-active',zoom);$('btnRotate').textContent=`🔄 화면 회전 (${rotation}°)`;$('btnFit').textContent=cover?'⛶ 화면 맞춤 (꽉참)':'⛶ 화면 맞춤 (전체)';}
+function toggleViewerZoom(){zoom=!zoom;applyViewerTransform();}function rotateViewerVideo(){rotation=(rotation+90)%360;applyViewerTransform();}function toggleViewerFit(){cover=!cover;applyViewerTransform();}
+function toggleNightVision(){night=!night;$('btnNight').classList.toggle('btn-active',night);$('btnNight').textContent='🌃 야간보정 '+(night?'ON':'OFF');$('remoteVideo').style.filter=night?NIGHT:'none';}
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>{s.remove();no(Error('라이브러리 로드 실패'));};document.head.append(s);});}
+async function toggleAI(){aiEnabled=!aiEnabled;$('btnAi').classList.toggle('btn-active',aiEnabled);if(!aiEnabled){stopAIloop();$('btnAi').textContent='🤖 AI 감지 OFF';return;}const e=++aiEpoch;$('btnAi').textContent='🤖 AI 모델 로딩 중';try{if(!cocoModel){if(!modelPromise)modelPromise=(async()=>{if(typeof tf==='undefined')await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js');if(typeof cocoSsd==='undefined')await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');return cocoSsd.load();})();cocoModel=await modelPromise;}if(!aiEnabled)return;$('btnAi').textContent='🤖 AI 감지 ON';startAIloop();}catch{modelPromise=null;if(aiEnabled){aiEnabled=false;$('btnAi').classList.remove('btn-active');$('btnAi').textContent='🤖 AI 로딩 실패';}}}
+function stopAIloop(){++aiEpoch;clearTimeout(aiTimer);aiTimer=0;predictions=[];lastDetection=0;const c=$('overlayCanvas');c.getContext('2d').clearRect(0,0,c.width,c.height);}
+function startAIloop(){if(!aiEnabled||!cocoModel||!viewSession||aiTimer)return;const e=++aiEpoch;const tick=async()=>{aiTimer=0;if(e!==aiEpoch||!aiEnabled||!viewSession)return;const v=$('remoteVideo');try{if(v.readyState>=2&&v.videoWidth&&Date.now()-lastFrame<5000){const p=await cocoModel.detect(v);if(e!==aiEpoch||!aiEnabled||!viewSession)return;predictions=p.filter(x=>x.score>.6);drawAI();const detected=predictions.find(x=>x.class==='person'||x.class==='cat');const now=Date.now();if(detected){if(!lastDetection||now-lastDetection>15000){if(!recording&&now-lastAuto>30000){lastAuto=now;startRecording('AI 감지 ('+detected.class+')','auto');}}lastDetection=now;}}}catch(e){console.warn('AI 감지 오류',e);}if(e===aiEpoch&&aiEnabled&&viewSession)aiTimer=setTimeout(tick,1000);};aiTimer=setTimeout(tick,100);}
+function drawAI(){const v=$('remoteVideo'),c=$('overlayCanvas');if(!v.videoWidth)return;c.width=v.videoWidth;c.height=v.videoHeight;const ctx=c.getContext('2d');for(const p of predictions){ctx.strokeStyle='#10b981';ctx.lineWidth=3;ctx.strokeRect(...p.bbox);ctx.font='bold 16px sans-serif';ctx.fillStyle='#10b981';ctx.fillText(p.class+' '+Math.round(p.score*100)+'%',p.bbox[0],Math.max(18,p.bbox[1]-5));}}
+function getDB(){if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{try{const r=indexedDB.open('HomeCamClipsDB',1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('clips'))r.result.createObjectStore('clips',{keyPath:'id',autoIncrement:true});};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('녹화 DB가 다른 탭에서 사용 중'));}catch(e){reject(e);}}).catch(e=>{dbPromise=null;throw e;});return dbPromise;}
+function transactionDone(tx){return new Promise((ok,no)=>{tx.oncomplete=ok;tx.onerror=()=>no(tx.error||Error('저장 실패'));tx.onabort=()=>no(tx.error||Error('저장 취소'));});}
+async function saveClip(blob,label,generation){if(generation!==clipGeneration)return;if(!blob.size)return;if(blob.size>MAX_BYTES)throw Error('녹화 파일 용량 제한 초과');const db=await getDB();if(generation!==clipGeneration)return;const tx=db.transaction('clips','readwrite'),done=transactionDone(tx),store=tx.objectStore('clips');const req=store.openCursor(null,'prev');let size=blob.size,count=1;req.onsuccess=()=>{const c=req.result;if(!c){store.add({blob,label,time:new Date().toLocaleString()});return;}const n=c.value.blob?.size||0;if(count>=MAX_CLIPS||size+n>MAX_BYTES)c.delete();else{size+=n;count++;}c.continue();};await done;await renderClipList();}
+function recordingUI(){const b=$('btnRec');b.classList.toggle('btn-active',!!recording);b.textContent=recording?(recording.mode==='auto'?'🤖 자동 녹화 중':'⏹️ 녹화 중지'):'⏺️ 수동 녹화';}
+function startRecording(label,kind){const v=$('remoteVideo');if(recording||!viewSession?.auth||!videoLive(v.srcObject)||!v.videoWidth||Date.now()-lastFrame>5000){if(kind==='manual')alert('실시간 영상 연결 후 녹화하세요.');return;}if(typeof MediaRecorder==='undefined'){if(kind==='manual')alert('이 브라우저는 녹화를 지원하지 않습니다.');return;}const state={label,mode:kind,stream:v.srcObject,generation:clipGeneration,active:true,rec:null,timer:0};recording=state;recordingUI();recordSegment(state);}
+function recordSegment(s){if(!s.active||recording!==s||!videoLive(s.stream))return finishRecording(s);let rec;try{const opts={videoBitsPerSecond:1500000,audioBitsPerSecond:64000};const mime=['video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(x=>MediaRecorder.isTypeSupported?.(x));if(mime)opts.mimeType=mime;try{rec=new MediaRecorder(s.stream,opts);}catch{rec=new MediaRecorder(s.stream);}s.rec=rec;const chunks=[];let bytes=0;rec.ondataavailable=e=>{if(e.data?.size){chunks.push(e.data);bytes+=e.data.size;if(bytes>32*1024*1024&&rec.state!=='inactive')rec.stop();}};rec.onerror=()=>{s.active=false;finishRecording(s);setStatus('녹화 오류','err');};rec.onstop=async()=>{clearTimeout(s.timer);try{if(chunks.length)await saveClip(new Blob(chunks,{type:rec.mimeType||chunks[0].type}),s.label,s.generation);}catch(e){s.active=false;setStatus('녹화 저장 실패: '+e.message,'err');}if(s.active&&recording===s&&s.mode==='manual'&&videoLive(s.stream))recordSegment(s);else finishRecording(s);};rec.start(1000);s.timer=setTimeout(()=>{if(rec.state!=='inactive')rec.stop();},s.mode==='auto'?10000:60000);}catch(e){finishRecording(s);setStatus('녹화 시작 실패: '+e.message,'err');}}
+function finishRecording(s){s.active=false;clearTimeout(s.timer);if(recording===s){recording=null;recordingUI();}}
+function stopRecording(){const s=recording;if(!s)return;s.active=false;clearTimeout(s.timer);try{if(s.rec?.state!=='inactive')s.rec?.stop();}catch{}finishRecording(s);}
+function toggleRecord(){if(recording)stopRecording();else startRecording('수동 녹화','manual');}
+function takeSnapshot(){const v=$('remoteVideo');if(!viewSession?.auth||!v.videoWidth||Date.now()-lastFrame>5000)return alert('실시간 영상 연결 후 촬영하세요.');const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;const ctx=c.getContext('2d');if(night&&'filter' in ctx)ctx.filter=NIGHT;ctx.drawImage(v,0,0);c.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='homecam_'+Date.now()+'.jpg';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);},'image/jpeg',.92);}
+async function renderClipList(){try{const db=await getDB(),tx=db.transaction('clips','readonly'),r=tx.objectStore('clips').getAll();r.onsuccess=()=>{const items=r.result.reverse(),list=$('clipList');$('clipCount').textContent=items.length;list.replaceChildren();if(!items.length){list.textContent='저장된 영상이 없습니다.';return;}for(const item of items){const div=document.createElement('div');div.className='clip-item';const span=document.createElement('span');span.textContent=String(item.label)+' · '+String(item.time);const b=document.createElement('button');b.className='btn-primary';b.textContent='재생';b.onclick=()=>{const v=$('playbackPlayer');v.pause();if(clipURL)URL.revokeObjectURL(clipURL);clipURL=URL.createObjectURL(item.blob);v.src=clipURL;v.classList.remove('hidden');v.play().catch(()=>{});};const dl=document.createElement('button');dl.className='btn-secondary';dl.textContent='저장';dl.onclick=()=>{const u=URL.createObjectURL(item.blob),a=document.createElement('a');a.href=u;a.download='homecam_'+item.id+(item.blob.type.includes('mp4')?'.mp4':'.webm');a.click();setTimeout(()=>URL.revokeObjectURL(u),30000);};div.append(span,b,dl);list.append(div);}};r.onerror=()=>setStatus('녹화 목록 조회 실패','warn');}catch(e){$('clipList').textContent='녹화 보관함 사용 불가: '+e.message;}}
+async function clearClips(){if(!confirm('저장된 녹화 영상을 모두 삭제할까요?'))return;try{++clipGeneration;stopRecording();const db=await getDB(),tx=db.transaction('clips','readwrite'),done=transactionDone(tx);tx.objectStore('clips').clear();await done;const v=$('playbackPlayer');v.pause();v.removeAttribute('src');v.load();v.classList.add('hidden');if(clipURL)URL.revokeObjectURL(clipURL);clipURL=null;renderClipList();}catch(e){setStatus('삭제 실패: '+e.message,'err');}}
+let statsBusy=false;
+async function monitorView(){const s=viewSession;if(!s||s.closed||!s.auth)return;const v=$('remoteVideo'),now=Date.now();if(now-s.lastPing>4000){s.lastPing=now;send(s.conn,{cmd:'ping'});}if(now-s.lastPong>22000)return failView(s,'제어 연결 응답 없음');if(!document.hidden&&v.srcObject&&v.readyState>=2&&v.currentTime!==lastVideoTime){lastVideoTime=v.currentTime;lastFrame=now;}if(!document.hidden&&v.srcObject&&now-lastFrame>18000){if(v.paused){v.play().catch(()=>{});if(now-lastFrame<35000)return;}return failView(s,'실시간 영상 정지 감지');}if(statsBusy||!s.call?.peerConnection)return;statsBusy=true;try{const pc=s.call.peerConnection,stats=await pc.getStats();if(s!==viewSession)return;let pair=null,inbound=null;stats.forEach(r=>{if(r.type==='transport'&&r.selectedCandidatePairId)pair=stats.get(r.selectedCandidatePairId);if(r.type==='inbound-rtp'&&(r.kind==='video'||r.mediaType==='video'))inbound=r;});if(!pair)stats.forEach(r=>{if(r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded')pair=r;});if(pair){const local=stats.get(pair.localCandidateId),remote=stats.get(pair.remoteCandidateId);$('netInfo').textContent=(local?.candidateType==='relay'||remote?.candidateType==='relay'?'TURN':'P2P')+' · '+pc.iceConnectionState;}if(inbound&&v.videoWidth){const t=inbound.timestamp,bytes=inbound.bytesReceived||0,frames=inbound.framesDecoded||0;let fps='-',mbps='-';if(statsPrev&&t>statsPrev.t&&bytes>=statsPrev.bytes){const dt=(t-statsPrev.t)/1000;mbps=((bytes-statsPrev.bytes)*8/dt/1e6).toFixed(2);if(frames>=statsPrev.frames)fps=Math.round((frames-statsPrev.frames)/dt);}statsPrev={t,bytes,frames};$('viewHud').textContent=`${now-lastFrame>5000?'정지 의심':'LIVE'} ${v.videoWidth}×${v.videoHeight} | ${fps}fps | ${mbps} Mbps`;}}catch{}finally{statsBusy=false;}}
+setInterval(()=>{if(!peerBusy&&(!peer||peer.destroyed)&&!peerTimer)schedulePeer();if(peer?.disconnected&&!peerBusy)try{peer.reconnect();}catch{schedulePeer();}refreshIce();if(mode==='cam'){if(broadcasting&&(!videoLive(localStream)||($('camMic').checked&&!localStream?.getAudioTracks().some(t=>t.readyState==='live'))))recoverCamera();if(broadcasting)requestScreenWakeLock();for(const s of camSessions.values())if(s.auth&&Date.now()-s.lastPong>35000)closeCamSession(s);updateCamHud();}else{monitorView();if(wantView&&!viewSession&&!retryTimer)scheduleView(1000);}},2000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopTalk(true);return;}if(mode==='cam'&&broadcasting){requestScreenWakeLock();if(!videoLive(localStream))recoverCamera();else $('localVideo').play().catch(()=>{});}if(mode==='view'&&wantView){if(viewSession){lastFrame=Date.now();viewSession.lastPong=Date.now();$('remoteVideo').play().catch(()=>{});}else scheduleView(0);}});
+window.addEventListener('blur',()=>stopTalk());window.addEventListener('pagehide',()=>{stopTalk(true);stopRecording();if(mode==='cam')stopCamera();else disconnectViewer();try{peer?.destroy();}catch{}});window.addEventListener('pageshow',e=>{if(e.persisted)initPeer();});window.addEventListener('online',()=>{if(!peer?.open)initPeer();else if(wantView&&!viewSession)scheduleView(0);});window.addEventListener('resize',applyViewerTransform);$('remoteVideo').addEventListener('loadedmetadata',applyViewerTransform);
+const ptt=$('btnPtt');ptt.addEventListener('pointerdown',e=>{if(e.button!==0&&e.pointerType==='mouse')return;try{ptt.setPointerCapture(e.pointerId);}catch{}startTalk(e);});for(const n of ['pointerup','pointercancel','lostpointercapture'])ptt.addEventListener(n,()=>stopTalk());ptt.addEventListener('keydown',e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat)startTalk(e);});ptt.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')stopTalk();});
+// Remove obsolete persistent TURN administrator secrets from prior versions on this origin.
+['cf_turn_key_id','cf_turn_api_token','cf_force_relay'].forEach(storageRemove);
+document.querySelector('[data-click="hc0"]').addEventListener('click',()=>{toggleOled(false);});
+document.querySelector('[data-click="hc1"]').addEventListener('click',()=>{toggleSection('turnSettingsSection');});
+document.querySelector('[data-click="hc2"]').addEventListener('click',()=>{toggleSection('playbackSection');});
+document.querySelector('[data-click="hc3"]').addEventListener('click',()=>{toggleSection('turnSettingsSection');});
+document.querySelector('[data-click="hc4"]').addEventListener('click',()=>{clearTurnKeys();});
+document.querySelector('[data-click="hc5"]').addEventListener('click',()=>{saveTurnKeys();});
+document.querySelector('[data-click="hc6"]').addEventListener('click',()=>{switchMode('cam');});
+document.querySelector('[data-click="hc7"]').addEventListener('click',()=>{switchMode('view');});
+document.querySelector('[data-click="hc8"]').addEventListener('click',()=>{initPeer(false);});
+document.querySelector('[data-change="hc9"]').addEventListener('change',()=>{restartCameraStream();});
+document.querySelector('[data-change="hc10"]').addEventListener('change',()=>{updateBitrate();});
+document.querySelector('[data-change="hc11"]').addEventListener('change',()=>{restartCameraStream();});
+document.querySelector('[data-change="hc12"]').addEventListener('change',()=>{restartCameraStream();});
+document.querySelector('[data-click="hc13"]').addEventListener('click',()=>{rotateIdentity();});
+document.querySelector('[data-click="hc14"]').addEventListener('click',()=>{copyShareLink();});
+document.querySelector('[data-click="hc15"]').addEventListener('click',()=>{startCamera();});
+document.querySelector('[data-click="hc16"]').addEventListener('click',()=>{stopCamera();});
+document.querySelector('[data-click="hc17"]').addEventListener('click',()=>{switchCameraDevice();});
+document.querySelector('[data-click="hc18"]').addEventListener('click',()=>{toggleOled(true);});
+document.querySelector('[data-change="hc19"]').addEventListener('change',()=>{changeMic();});
+document.querySelector('[data-click="hc20"]').addEventListener('click',()=>{enableCamSpeaker();});
+document.querySelector('[data-click="hc21"]').addEventListener('click',()=>{connectToCamera();});
+document.querySelector('[data-click="hc22"]').addEventListener('click',()=>{disconnectViewer();});
+document.querySelector('[data-click="hc23"]').addEventListener('click',()=>{requestKeyFrameFromCam();});
+document.querySelector('[data-click="hc24"]').addEventListener('click',()=>{unmuteRemoteAudio();});
+document.querySelector('[data-click="hc25"]').addEventListener('click',()=>{toggleViewerZoom();});
+document.querySelector('[data-click="hc26"]').addEventListener('click',()=>{rotateViewerVideo();});
+document.querySelector('[data-click="hc27"]').addEventListener('click',()=>{toggleViewerFit();});
+document.querySelector('[data-click="hc28"]').addEventListener('click',()=>{toggleRecord();});
+document.querySelector('[data-click="hc29"]').addEventListener('click',()=>{takeSnapshot();});
+document.querySelector('[data-click="hc30"]').addEventListener('click',()=>{toggleAI();});
+document.querySelector('[data-click="hc31"]').addEventListener('click',()=>{toggleNightVision();});
+document.querySelector('[data-click="hc32"]').addEventListener('click',()=>{sendCommand('switch_cam');});
+document.querySelector('[data-click="hc33"]').addEventListener('click',()=>{sendCommand('toggle_torch');});
+document.querySelector('[data-click="hc34"]').addEventListener('click',()=>{clearClips();});
+identity();loadTurnInputs();updateCamButtons();renderClipList();
+const initial=new URLSearchParams(location.hash.slice(1));const initialId=initial.get('id'),initialKey=initial.get('key');if(validId(initialId)&&validKey(initialKey)){ $('targetCamId').value=initialId;$('targetPairKey').value=initialKey;history.replaceState(null,'',location.pathname+location.search);switchMode('view');connectToCamera();}else{if(new URLSearchParams(location.search).has('id')){switchMode('view');setStatus('이전 버전 링크는 사용할 수 없습니다. 새 인증 링크가 필요합니다.','warn');}else initPeer();}
 
-    // WebCodecs 송출 파이프라인 상태
-    let videoEncoder = null;
-    let frameReader = null;
-    let fallbackCaptureTimer = null;
-    let encodeLoopActive = false;
-    let forceNextKeyFrame = true;
-    let activeEncoderCodec = '';
-    let activeEncoderConfig = null;
-    let currentAbrBitrate = 2500000;
-    let congestionStreak = 0;
-    let lastAbrAdjustTime = 0;
-    let encoderLabel = '';
-    let sentBytesWindow = 0;
-    let sentFramesWindow = 0;
-    let lastCamStatsTime = 0;
-
-    // WebCodecs 수신 디코딩 상태
-    let videoDecoder = null;
-    let decoderConfigured = false;
-    let waitingForKeyFrame = true;
-    let droppedFrameStreak = 0;
-    let lastKeyRequestTime = 0;
-    let recvBytesWindow = 0;
-    let recvFramesWindow = 0;
-    let lastViewStatsTime = 0;
-    let reassemblyMap = new Map();
-    let useLegacyFallback = false;
-
-    let viewRotation = 0;
-    let viewCoverMode = false;
-    let viewZoomMode = false;
-
-    let aiEnabled = false;
-    let nightEnabled = false;
-    let cocoModel = null;
-    let mediaRecorder = null;
-    let recordedChunks = [];
-    let recMode = null;
-    let autoRecTimeout = null;
-    let autoRecCooldown = false;
-    let torchOn = false;
-
-    // SCTP/UDP 단편화 손실 방지를 위한 13KB 패킷 분할 상한
-    const CHUNK_PAYLOAD_MAX = 13000;
-    const MAX_BUFFERED_AMOUNT = 1024 * 384; // 384KB 초과 시 즉시 스킵 및 ABR 동작
-
-    const urlParams = new URLSearchParams(window.location.search);
-    const paramCamId = urlParams.get('id');
-
-    function setStatus(text, state = 'warn') {
-      document.getElementById('statusText').textContent = text;
-      document.getElementById('statusDot').className = 'dot ' + state;
-    }
-
-    function toggleSection(id) {
-      document.getElementById(id).classList.toggle('hidden');
-    }
-
-    function updateCamButtons(isBroadcasting) {
-      const btnStart = document.getElementById('btnStartCam');
-      const btnStop = document.getElementById('btnStopCam');
-      if (isBroadcasting) {
-        btnStart.textContent = '● 송출 중';
-        btnStart.className = 'btn-success';
-        btnStop.disabled = false;
-      } else {
-        btnStart.textContent = '▶ 송출 시작';
-        btnStart.className = 'btn-primary';
-        btnStop.disabled = true;
-      }
-    }
-
-    function loadTurnInputs() {
-      document.getElementById('inputCfKeyId').value = localStorage.getItem('cf_turn_key_id') || '';
-      document.getElementById('inputCfToken').value = localStorage.getItem('cf_turn_api_token') || '';
-      document.getElementById('chkForceRelay').checked = localStorage.getItem('cf_force_relay') === '1';
-    }
-
-    function saveTurnKeys() {
-      const keyId = document.getElementById('inputCfKeyId').value.trim();
-      const token = document.getElementById('inputCfToken').value.trim();
-      const forceRelay = document.getElementById('chkForceRelay').checked;
-
-      if ((keyId && !token) || (!keyId && token)) {
-        return alert('Key ID와 API Token을 모두 입력하거나 둘 다 비워주세요.');
-      }
-
-      if (keyId && token) {
-        localStorage.setItem('cf_turn_key_id', keyId);
-        localStorage.setItem('cf_turn_api_token', token);
-      } else {
-        localStorage.removeItem('cf_turn_key_id');
-        localStorage.removeItem('cf_turn_api_token');
-      }
-      localStorage.setItem('cf_force_relay', forceRelay ? '1' : '0');
-
-      document.getElementById('turnSettingsSection').classList.add('hidden');
-      initPeer(false);
-    }
-
-    function clearTurnKeys() {
-      localStorage.removeItem('cf_turn_key_id');
-      localStorage.removeItem('cf_turn_api_token');
-      localStorage.removeItem('cf_force_relay');
-      loadTurnInputs();
-      alert('저장된 개인 TURN 키 및 강제 릴레이 설정이 초기화되었습니다.');
-      initPeer(false);
-    }
-
-    function normalizeIceServers(raw) {
-      if (!raw) return [];
-      return Array.isArray(raw) ? raw : [raw];
-    }
-
-    async function fetchIceServers() {
-      const builtInServers = [
-        { urls: 'stun:stun.cloudflare.com:3478' },
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        {
-          urls: 'turn:global.relay.metered.ca:80',
-          username: 'e8dd65b92f62d3e365b807c9',
-          credential: 'uWdWNmkhvyqTEAcO'
-        },
-        {
-          urls: 'turn:global.relay.metered.ca:443?transport=tcp',
-          username: 'e8dd65b92f62d3e365b807c9',
-          credential: 'uWdWNmkhvyqTEAcO'
-        }
-      ];
-
-      const keyId = localStorage.getItem('cf_turn_key_id');
-      const token = localStorage.getItem('cf_turn_api_token');
-      const forceRelay = localStorage.getItem('cf_force_relay') === '1';
-
-      if (!keyId || !token) {
-        document.getElementById('turnBadge').textContent = forceRelay ? '무료릴레이(강제)' : '무료릴레이';
-        return builtInServers;
-      }
-
-      try {
-        const res = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ ttl: 86400 })
-        });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = await res.json();
-        const cfServers = normalizeIceServers(data && data.iceServers);
-        if (cfServers.length > 0) {
-          document.getElementById('turnBadge').textContent = forceRelay ? 'CF-TURN(강제)' : 'CF-TURN';
-          return forceRelay ? cfServers : [...cfServers, ...builtInServers];
-        }
-      } catch (e) {
-        console.warn('CF TURN 발급 실패, 기본 무료 릴레이 사용:', e);
-        setStatus('CF TURN 키 인증 실패 - 기본 릴레이로 전환됨', 'warn');
-      }
-
-      document.getElementById('turnBadge').textContent = '무료릴레이(폴백)';
-      return builtInServers;
-    }
-
-    function monitorIceState(pc) {
-      if (!pc) return;
-      const updatePathBadge = async () => {
-        const s = pc.iceConnectionState;
-        let pathType = localStorage.getItem('cf_force_relay') === '1' ? 'RELAY' : 'P2P';
-
-        if (s === 'connected' || s === 'completed') {
-          try {
-            const stats = await pc.getStats(null);
-            stats.forEach(r => {
-              if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.localCandidateId) {
-                const localCand = stats.get(r.localCandidateId);
-                if (localCand && localCand.candidateType === 'relay') pathType = 'RELAY';
-                else if (localCand) pathType = 'P2P';
-              }
-            });
-          } catch (e) {}
-
-          document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 연결 완료 (${pathType} · iOS-READY)`, 'ok');
-        } else {
-          document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          if (s === 'failed' || s === 'disconnected') {
-            if (!isCameraStoppedByUser) {
-              setStatus('연결 끊김 (' + s + ') - 재접속 또는 TURN 확인', 'err');
-            }
-          }
-        }
-      };
-
-      pc.oniceconnectionstatechange = updatePathBadge;
-      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
-        updatePathBadge();
-      }
-    }
-
-    function isWebCodecsEncodingSupported() {
-      return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
-    }
-
-    function sendCodecInfoToViewer() {
-      if (!dataConn || !dataConn.open) return;
-      const supported = isWebCodecsEncodingSupported() && !!activeEncoderCodec;
-      dataConn.send({
-        cmd: 'codec_info',
-        codec: activeEncoderCodec || 'avc1.64001f',
-        webcodecs: supported
-      });
-    }
-
-    // ================= WebCodecs 송출 엔진 (카메라 모드: Chrome + iOS Safari 하이브리드) =================
-    function stopWebCodecsEncoder() {
-      encodeLoopActive = false;
-      activeEncoderCodec = '';
-      activeEncoderConfig = null;
-      if (frameReader) {
-        try { frameReader.cancel(); } catch (e) {}
-        frameReader = null;
-      }
-      if (fallbackCaptureTimer) {
-        clearTimeout(fallbackCaptureTimer);
-        fallbackCaptureTimer = null;
-      }
-      if (videoEncoder) {
-        try {
-          if (videoEncoder.state !== 'closed') videoEncoder.close();
-        } catch (e) {}
-        videoEncoder = null;
-      }
-    }
-
-    async function selectSupportedEncoderConfig(width, height, bitrate, framerate) {
-      const candidates = [
-        'avc1.64001f', // H.264 High Profile L3.1
-        'avc1.640028', // H.264 High Profile L4.0
-        'avc1.4d401f', // H.264 Main Profile
-        'avc1.42E01F', // H.264 Baseline (iOS Safari 하드웨어 인코더 호환성 최상)
-        'vp8'
-      ];
-      for (const codec of candidates) {
-        const cfg = {
-          codec,
-          width,
-          height,
-          bitrate,
-          framerate,
-          hardwareAcceleration: 'prefer-hardware',
-          latencyMode: 'realtime',
-          avc: codec.startsWith('avc1') ? { format: 'annexb' } : undefined
-        };
-        try {
-          const support = await VideoEncoder.isConfigSupported(cfg);
-          if (support && support.supported) {
-            return support.config;
-          }
-        } catch (e) {}
-      }
-      return null;
-    }
-
-    // 바이너리 패킷 포맷: [magic(1)=0xF5][flags(1: bit0=key, bit1=config)][frameId(4)][chunkIdx(2)][totalChunks(2)][timestampUs(8)][payload...]
-    function sendEncodedChunkPacketized(chunk, metadata, frameId) {
-      const targetConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
-      if (!targetConn || !targetConn.open || !targetConn.dataChannel) return;
-      const dc = targetConn.dataChannel;
-
-      const rawData = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(rawData);
-
-      let descBytes = null;
-      if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
-        descBytes = new Uint8Array(metadata.decoderConfig.description);
-      }
-
-      let fullPayload;
-      let hasConfig = false;
-      if (descBytes && descBytes.byteLength > 0) {
-        hasConfig = true;
-        fullPayload = new Uint8Array(4 + descBytes.byteLength + rawData.byteLength);
-        new DataView(fullPayload.buffer).setUint32(0, descBytes.byteLength, true);
-        fullPayload.set(descBytes, 4);
-        fullPayload.set(rawData, 4 + descBytes.byteLength);
-      } else {
-        fullPayload = rawData;
-      }
-
-      const totalChunks = Math.max(1, Math.ceil(fullPayload.byteLength / CHUNK_PAYLOAD_MAX));
-      const isKey = chunk.type === 'key';
-      const flags = (isKey ? 1 : 0) | (hasConfig ? 2 : 0);
-
-      for (let idx = 0; idx < totalChunks; idx++) {
-        const start = idx * CHUNK_PAYLOAD_MAX;
-        const end = Math.min(fullPayload.byteLength, start + CHUNK_PAYLOAD_MAX);
-        const slice = fullPayload.subarray(start, end);
-
-        const pkt = new ArrayBuffer(18 + slice.byteLength);
-        const view = new DataView(pkt);
-        view.setUint8(0, 0xF5);
-        view.setUint8(1, flags);
-        view.setUint32(2, frameId, true);
-        view.setUint16(6, idx, true);
-        view.setUint16(8, totalChunks, true);
-        view.setFloat64(10, chunk.timestamp, true);
-        new Uint8Array(pkt, 18).set(slice);
-
-        try {
-          dc.send(pkt);
-          sentBytesWindow += pkt.byteLength;
-        } catch (e) {
-          break;
-        }
-      }
-      sentFramesWindow++;
-    }
-
-    function maybeAdjustAbrBitrate(isCongested, baseTargetBitrate) {
-      if (!videoEncoder || videoEncoder.state !== 'configured' || !activeEncoderConfig) return;
-      const now = performance.now();
-      const minFloor = Math.max(800000, Math.round(baseTargetBitrate * 0.45));
-
-      if (isCongested) {
-        congestionStreak++;
-        if (congestionStreak >= 3 && now - lastAbrAdjustTime > 2000 && currentAbrBitrate > minFloor) {
-          currentAbrBitrate = Math.max(minFloor, Math.round(currentAbrBitrate * 0.75));
-          lastAbrAdjustTime = now;
-          congestionStreak = 0;
-          try {
-            videoEncoder.configure({ ...activeEncoderConfig, bitrate: currentAbrBitrate });
-          } catch (e) {}
-        }
-      } else {
-        congestionStreak = 0;
-        if (currentAbrBitrate < baseTargetBitrate && now - lastAbrAdjustTime > 5000) {
-          currentAbrBitrate = Math.min(baseTargetBitrate, Math.round(currentAbrBitrate * 1.15));
-          lastAbrAdjustTime = now;
-          try {
-            videoEncoder.configure({ ...activeEncoderConfig, bitrate: currentAbrBitrate });
-          } catch (e) {}
-        }
-      }
-    }
-
-    async function startWebCodecsEncoder(videoTrack) {
-      stopWebCodecsEncoder();
-      if (!isWebCodecsEncodingSupported()) {
-        console.warn('WebCodecs 미지원 브라우저 - 기본 WebRTC 스트림으로 폴백');
-        return false;
-      }
-
-      const settings = videoTrack.getSettings();
-      const width = settings.width || 1280;
-      const height = settings.height || 720;
-      const baseTargetBitrate = Number(document.getElementById('bitrateSelect')?.value || 2500000);
-      const targetFps = Number(document.getElementById('fpsSelect')?.value || 24);
-      currentAbrBitrate = baseTargetBitrate;
-      congestionStreak = 0;
-      lastAbrAdjustTime = performance.now();
-
-      const encConfig = await selectSupportedEncoderConfig(width, height, baseTargetBitrate, targetFps);
-      if (!encConfig) return false;
-
-      activeEncoderConfig = encConfig;
-      activeEncoderCodec = encConfig.codec;
-      const hasTrackProcessor = typeof MediaStreamTrackProcessor !== 'undefined';
-      encoderLabel = (encConfig.codec.startsWith('avc1') ? 'H264' : encConfig.codec.toUpperCase()) + (hasTrackProcessor ? '' : '-iOS');
-      let frameSeq = 0;
-      forceNextKeyFrame = true;
-      sentBytesWindow = 0;
-      sentFramesWindow = 0;
-      lastCamStatsTime = performance.now();
-
-      videoEncoder = new VideoEncoder({
-        output: (chunk, metadata) => {
-          sendEncodedChunkPacketized(chunk, metadata, frameSeq++);
-        },
-        error: (err) => {
-          console.error('VideoEncoder 오류:', err);
-        }
-      });
-
-      videoEncoder.configure(encConfig);
-      sendCodecInfoToViewer();
-
-      encodeLoopActive = true;
-      const keyInterval = Math.max(15, targetFps); // 1초마다 키프레임 삽입
-      let localFrameCounter = 0;
-
-      const processSingleVideoFrame = (frame) => {
-        const activeConn = (streamConn && streamConn.open && streamConn.dataChannel) ? streamConn : dataConn;
-        const dcReady = activeConn && activeConn.open && activeConn.dataChannel;
-        if (!dcReady || !videoEncoder || videoEncoder.state !== 'configured') {
-          frame.close();
-          return;
-        }
-
-        const congested = activeConn.dataChannel.bufferedAmount > MAX_BUFFERED_AMOUNT || videoEncoder.encodeQueueSize > 2;
-        maybeAdjustAbrBitrate(congested, baseTargetBitrate);
-
-        if (congested) {
-          frame.close();
-          forceNextKeyFrame = true;
-          return;
-        }
-
-        const isKey = forceNextKeyFrame || (localFrameCounter % keyInterval === 0);
-        forceNextKeyFrame = false;
-        localFrameCounter++;
-
-        try {
-          videoEncoder.encode(frame, { keyFrame: isKey });
-        } catch (e) {}
-        frame.close();
-
-        const now = performance.now();
-        if (now - lastCamStatsTime >= 1000) {
-          const dt = (now - lastCamStatsTime) / 1000;
-          const mbps = ((sentBytesWindow * 8) / dt / 1000000).toFixed(2);
-          const encFps = Math.round(sentFramesWindow / dt);
-          const facingLabel = currentFacing === 'user' ? '전면' : '후면';
-          const abrTag = currentAbrBitrate < baseTargetBitrate ? ` ABR:${(currentAbrBitrate / 1000000).toFixed(1)}M` : '';
-          document.getElementById('camHud').textContent =
-            `${facingLabel} ${width}x${height} | 송출 ${encFps}fps | ${mbps} Mbps (${encoderLabel}${abrTag})`;
-          sentBytesWindow = 0;
-          sentFramesWindow = 0;
-          lastCamStatsTime = now;
-        }
-      };
-
-      if (hasTrackProcessor) {
-        // Chrome / Android / Desktop 고속 경로
-        const processor = new MediaStreamTrackProcessor({ track: videoTrack });
-        frameReader = processor.readable.getReader();
-        (async () => {
-          try {
-            while (encodeLoopActive) {
-              const { value: frame, done } = await frameReader.read();
-              if (done || !frame) break;
-              processSingleVideoFrame(frame);
-            }
-          } catch (e) {
-            console.warn('Encode loop ended:', e);
-          }
-        })();
-      } else {
-        // iOS Safari 전용 경로: <video> 엘리먼트에서 직접 VideoFrame 생성
-        const localVideo = document.getElementById('localVideo');
-        const intervalMs = Math.max(16, Math.round(1000 / targetFps));
-        const captureTick = () => {
-          if (!encodeLoopActive) return;
-          if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
-            try {
-              const vf = new VideoFrame(localVideo, { timestamp: Math.round(performance.now() * 1000) });
-              processSingleVideoFrame(vf);
-            } catch (e) {}
-          }
-          fallbackCaptureTimer = setTimeout(captureTick, intervalMs);
-        };
-        captureTick();
-      }
-
-      return true;
-    }
-
-    // ================= WebCodecs 수신 디코딩 엔진 (뷰어 모드) =================
-    function resetWebCodecsDecoder() {
-      decoderConfigured = false;
-      waitingForKeyFrame = true;
-      droppedFrameStreak = 0;
-      reassemblyMap.clear();
-      if (videoDecoder) {
-        try {
-          if (videoDecoder.state !== 'closed') videoDecoder.close();
-        } catch (e) {}
-        videoDecoder = null;
-      }
-    }
-
-    function requestKeyFrameThrottled() {
-      const now = performance.now();
-      if (now - lastKeyRequestTime > 180) {
-        lastKeyRequestTime = now;
-        sendCommand('request_keyframe');
-      }
-    }
-
-    function ensureWebCodecsDecoder(codecName, description) {
-      if (videoDecoder && videoDecoder.state === 'configured' && decoderConfigured) return;
-      resetWebCodecsDecoder();
-
-      const canvas = document.getElementById('remoteCanvas');
-      const ctx = canvas.getContext('2d', { alpha: false });
-
-      videoDecoder = new VideoDecoder({
-        output: (videoFrame) => {
-          if (canvas.width !== videoFrame.displayWidth || canvas.height !== videoFrame.displayHeight) {
-            canvas.width = videoFrame.displayWidth;
-            canvas.height = videoFrame.displayHeight;
-          }
-          ctx.drawImage(videoFrame, 0, 0, canvas.width, canvas.height);
-          videoFrame.close();
-
-          recvFramesWindow++;
-          ensureOverlayRenderLoop();
-        },
-        error: (e) => {
-          console.error('VideoDecoder 오류:', e);
-          decoderConfigured = false;
-          waitingForKeyFrame = true;
-          requestKeyFrameThrottled();
-        }
-      });
-
-      const cfg = {
-        codec: codecName || 'avc1.64001f',
-        hardwareAcceleration: 'prefer-hardware',
-        optimizeForLatency: true
-      };
-      if (description && description.byteLength > 0) {
-        cfg.description = description;
-      }
-      videoDecoder.configure(cfg);
-      decoderConfigured = true;
-    }
-
-    function handleIncomingBinaryPacket(buf) {
-      if (!(buf instanceof ArrayBuffer) || buf.byteLength < 18) return false;
-      const view = new DataView(buf);
-      if (view.getUint8(0) !== 0xF5) return false;
-
-      recvBytesWindow += buf.byteLength;
-
-      const flags = view.getUint8(1);
-      const isKey = (flags & 1) !== 0;
-      const hasConfig = (flags & 2) !== 0;
-      const frameId = view.getUint32(2, true);
-      const chunkIdx = view.getUint16(6, true);
-      const totalChunks = view.getUint16(8, true);
-      const timestamp = view.getFloat64(10, true);
-      const slice = new Uint8Array(buf, 18);
-
-      let fullData = null;
-      if (totalChunks === 1) {
-        fullData = slice;
-      } else {
-        let entry = reassemblyMap.get(frameId);
-        if (!entry) {
-          entry = { chunks: new Array(totalChunks), received: 0, ts: performance.now() };
-          reassemblyMap.set(frameId, entry);
-          // 유실된 미완성 프레임 정리 및 연속 유실 시 즉시 키프레임 요청
-          if (reassemblyMap.size > 4) {
-            const oldestKey = reassemblyMap.keys().next().value;
-            reassemblyMap.delete(oldestKey);
-            droppedFrameStreak++;
-            if (droppedFrameStreak >= 2) {
-              waitingForKeyFrame = true;
-              requestKeyFrameThrottled();
-              droppedFrameStreak = 0;
-            }
-          }
-        }
-        if (!entry.chunks[chunkIdx]) {
-          entry.chunks[chunkIdx] = slice;
-          entry.received++;
-        }
-        if (entry.received < totalChunks) return true;
-
-        reassemblyMap.delete(frameId);
-        droppedFrameStreak = 0;
-        let totalLen = 0;
-        for (const c of entry.chunks) totalLen += c.byteLength;
-        fullData = new Uint8Array(totalLen);
-        let offset = 0;
-        for (const c of entry.chunks) {
-          fullData.set(c, offset);
-          offset += c.byteLength;
-        }
-      }
-
-      let description = null;
-      let frameBytes = fullData;
-      if (hasConfig && fullData.byteLength > 4) {
-        const descLen = new DataView(fullData.buffer, fullData.byteOffset, 4).getUint32(0, true);
-        if (4 + descLen <= fullData.byteLength) {
-          description = fullData.subarray(4, 4 + descLen);
-          frameBytes = fullData.subarray(4 + descLen);
-        }
-      }
-
-      if (typeof VideoDecoder === 'undefined') return true;
-
-      if (!decoderConfigured) {
-        if (!isKey) {
-          requestKeyFrameThrottled();
-          return true;
-        }
-        ensureWebCodecsDecoder(window._remoteCodec || 'avc1.64001f', description);
-      }
-
-      if (waitingForKeyFrame && !isKey) {
-        requestKeyFrameThrottled();
-        return true;
-      }
-      if (isKey) waitingForKeyFrame = false;
-
-      try {
-        const encodedChunk = new EncodedVideoChunk({
-          type: isKey ? 'key' : 'delta',
-          timestamp,
-          data: frameBytes
-        });
-        videoDecoder.decode(encodedChunk);
-      } catch (e) {
-        waitingForKeyFrame = true;
-        requestKeyFrameThrottled();
-      }
-
-      return true;
-    }
-
-    function startViewHudMonitor() {
-      clearInterval(viewHudTimer);
-      lastViewStatsTime = performance.now();
-      viewHudTimer = setInterval(() => {
-        if (useLegacyFallback) return;
-        const now = performance.now();
-        const dt = Math.max(0.2, (now - lastViewStatsTime) / 1000);
-        const mbps = ((recvBytesWindow * 8) / dt / 1000000).toFixed(2);
-        const fps = Math.round(recvFramesWindow / dt);
-        const canvas = document.getElementById('remoteCanvas');
-        const hud = document.getElementById('viewHud');
-
-        if (canvas.width > 0) {
-          hud.textContent = `LIVE ${canvas.width}x${canvas.height} | ${fps}fps | ${mbps} Mbps (WebCodecs)`;
-          hud.style.color = fps > 0 ? '#10b981' : '#f59e0b';
-          if (fps > 0) setStatus('실시간 고속 스트리밍 수신 중!', 'ok');
-        }
-        recvBytesWindow = 0;
-        recvFramesWindow = 0;
-        lastViewStatsTime = now;
-      }, 1000);
-    }
-
-    function requestKeyFrameFromCam() {
-      sendCommand('request_keyframe');
-    }
-
-    // ================= PeerJS 시그널링 & 연결 =================
-    function getOrCreateCamId(forceNew = false) {
-      let id = localStorage.getItem('homecam_saved_id');
-      if (forceNew || !id || !id.startsWith('cam-')) {
-        id = 'cam-' + Math.random().toString(36).substring(2, 7);
-        localStorage.setItem('homecam_saved_id', id);
-      }
-      return id;
-    }
-
-    async function initPeer(forceNewId = false) {
-      if (typeof Peer === 'undefined') {
-        setStatus('라이브러리 로딩 중...', 'err');
-        setTimeout(() => initPeer(forceNewId), 1000);
-        return;
-      }
-
-      if (peer) {
-        try { peer.destroy(); } catch (e) {}
-      }
-      clearTimeout(initTimer);
-
-      const iceServers = await fetchIceServers();
-      const forceRelay = localStorage.getItem('cf_force_relay') === '1';
-      const isViewMode = !document.getElementById('viewSection').classList.contains('hidden');
-      const id = isViewMode
-        ? 'view-' + Math.random().toString(36).substring(2, 7)
-        : getOrCreateCamId(forceNewId);
-
-      setStatus('시그널링 서버 접속 중...', 'warn');
-      document.getElementById('netInfo').textContent = '경로: 대기';
-      if (!isViewMode) document.getElementById('myCamId').value = '발급 중...';
-
-      initTimer = setTimeout(() => {
-        if (!peer || !peer.open) {
-          setStatus('응답 지연 - 자동 재연결 중...', 'warn');
-          initPeer(false);
-        }
-      }, 8000);
-
-      peer = new Peer(id, {
-        debug: 1,
-        pingInterval: 5000,
-        config: {
-          iceServers,
-          iceTransportPolicy: forceRelay ? 'relay' : 'all',
-          iceCandidatePoolSize: 10
-        }
-      });
-
-      peer.on('open', (assignedId) => {
-        clearTimeout(initTimer);
-        if (!isViewMode) {
-          document.getElementById('myCamId').value = assignedId;
-        }
-        setStatus('준비 완료 (ID: ' + assignedId + ')', 'ok');
-
-        if (paramCamId && isViewMode) {
-          connectToCamera();
-        }
-      });
-
-      // 오디오(양방향 음성) + 폴백 비디오용 미디어 채널
-      peer.on('call', async (call) => {
-        if (isCameraStoppedByUser) {
-          try { call.close(); } catch (e) {}
-          return;
-        }
-        if (currentCall) {
-          try { currentCall.close(); } catch (e) {}
-        }
-
-        const hasActiveVideo = localStream && localStream.getVideoTracks().some(t => t.readyState === 'live');
-        if (!hasActiveVideo) {
-          await startCamera();
-        }
-
-        let answerStream = localStream;
-        if (isWebCodecsEncodingSupported() && activeEncoderCodec) {
-          answerStream = new MediaStream(localStream.getAudioTracks());
-        }
-
-        call.answer(answerStream);
-        currentCall = call;
-        monitorIceState(call.peerConnection);
-
-        call.on('stream', (viewerAudioStream) => {
-          const audioEl = document.getElementById('remoteAudio');
-          audioEl.srcObject = viewerAudioStream;
-          audioEl.play().catch(() => {});
-        });
-      });
-
-      // 데이터 채널 수신 (제어용 reliable 채널 + 비디오 스트리밍용 unreliable 채널)
-      peer.on('connection', (conn) => {
-        if (conn.label === 'video_stream' || conn.reliable === false) {
-          streamConn = conn;
-          if (conn.peerConnection) monitorIceState(conn.peerConnection);
-          conn.on('open', () => {
-            forceNextKeyFrame = true;
-            sendCodecInfoToViewer();
-          });
-          return;
-        }
-
-        dataConn = conn;
-        if (conn.peerConnection) {
-          monitorIceState(conn.peerConnection);
-        }
-        conn.on('open', () => {
-          forceNextKeyFrame = true;
-          sendCodecInfoToViewer();
-        });
-        conn.on('data', (data) => {
-          if (!data || typeof data !== 'object') return;
-          if (data.cmd === 'stream_ready' || data.cmd === 'request_keyframe') {
-            sendCodecInfoToViewer();
-            forceNextKeyFrame = true;
-          }
-          if (data.cmd === 'switch_cam') switchCameraDevice();
-          if (data.cmd === 'toggle_torch') {
-            torchOn = !torchOn;
-            document.getElementById('torchOverlay').style.opacity = torchOn ? '0.85' : '0';
-          }
-        });
-      });
-
-      peer.on('disconnected', () => {
-        setStatus('시그널링 서버 재연결 중...', 'warn');
-        setTimeout(() => {
-          if (peer && !peer.destroyed) peer.reconnect();
-        }, 1500);
-      });
-
-      peer.on('error', (err) => {
-        clearTimeout(initTimer);
-        if (err.type === 'unavailable-id') {
-          setStatus('기존 ID 사용 중 - 새 ID로 재발급합니다...', 'warn');
-          initPeer(true);
-          return;
-        }
-        setStatus('오류 (' + err.type + ') - ID 확인 후 재접속', 'err');
-      });
-    }
-
-    function switchMode(mode) {
-      const isCam = mode === 'cam';
-      document.getElementById('tabCam').classList.toggle('active', isCam);
-      document.getElementById('tabView').classList.toggle('active', !isCam);
-      document.getElementById('camSection').classList.toggle('hidden', !isCam);
-      document.getElementById('viewSection').classList.toggle('hidden', isCam);
-      initPeer(false);
-    }
-
-    async function startCamera() {
-      if (isSwitchingCam) return;
-      isSwitchingCam = true;
-      isCameraStoppedByUser = false;
-      try {
-        const [rawW, rawH] = document.getElementById('resSelect').value.split('x').map(Number);
-        const isPortrait = document.getElementById('orientSelect').value === 'portrait';
-        const w = isPortrait ? rawH : rawW;
-        const h = isPortrait ? rawW : rawH;
-        const fps = Number(document.getElementById('fpsSelect').value);
-
-        const existingAudioTracks = localStream ? localStream.getAudioTracks().filter(t => t.readyState === 'live') : [];
-        stopWebCodecsEncoder();
-        if (localStream) {
-          localStream.getVideoTracks().forEach(t => t.stop());
-        }
-
-        const videoConstraints = {
-          facingMode: { ideal: currentFacing },
-          width: { ideal: w, min: Math.min(w, 640) },
-          height: { ideal: h, min: Math.min(h, 480) },
-          frameRate: { ideal: fps, min: Math.min(fps, 15) }
-        };
-
-        const mediaReq = existingAudioTracks.length > 0
-          ? { video: videoConstraints, audio: false }
-          : { video: videoConstraints, audio: true };
-
-        const newStream = await navigator.mediaDevices.getUserMedia(mediaReq);
-        if (existingAudioTracks.length > 0) {
-          existingAudioTracks.forEach(t => newStream.addTrack(t));
-        }
-
-        localStream = newStream;
-        const localVideo = document.getElementById('localVideo');
-        localVideo.srcObject = localStream;
-        localVideo.style.transform = currentFacing === 'user' ? 'scaleX(-1)' : 'none';
-        await localVideo.play().catch(() => {});
-
-        const vTrack = localStream.getVideoTracks()[0];
-        const s = vTrack ? vTrack.getSettings() : {};
-        const facingLabel = currentFacing === 'user' ? '전면' : '후면';
-        document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
-        document.getElementById('camHud').textContent = `${facingLabel} ${s.width || w}x${s.height || h} @${Math.round(s.frameRate || fps)}fps 준비됨`;
-
-        // WebCodecs 직접 인코딩 파이프라인 가동 (Chrome + iOS Safari 지원)
-        await startWebCodecsEncoder(vTrack);
-        forceNextKeyFrame = true;
-        sendCodecInfoToViewer();
-
-        document.getElementById('remoteAudio').play().catch(() => {});
-        if ('wakeLock' in navigator && !wakeLock) {
-          navigator.wakeLock.request('screen').then(wl => wakeLock = wl).catch(() => {});
-        }
-
-        updateCamButtons(true);
-        setStatus(`카메라 송출 중 (${facingLabel} / ID: ${peer?.id || ''})`, 'ok');
-      } catch (e) {
-        updateCamButtons(false);
-        setStatus('카메라 전환/실행 오류: ' + e.message, 'err');
-      } finally {
-        isSwitchingCam = false;
-      }
-    }
-
-    function stopCamera() {
-      isCameraStoppedByUser = true;
-      stopWebCodecsEncoder();
-
-      if (currentCall) {
-        try { currentCall.close(); } catch (e) {}
-        currentCall = null;
-      }
-
-      if (localStream) {
-        localStream.getTracks().forEach(track => {
-          try { track.stop(); } catch (e) {}
-        });
-        localStream = null;
-      }
-
-      const localVideo = document.getElementById('localVideo');
-      localVideo.pause();
-      localVideo.srcObject = null;
-
-      if (wakeLock) {
-        try { wakeLock.release(); } catch (e) {}
-        wakeLock = null;
-      }
-
-      document.getElementById('camHud').textContent = '⏹️ 송출 중지됨 (카메라 꺼짐)';
-      updateCamButtons(false);
-      setStatus('송출 중지됨 - 다시 켜려면 [▶ 송출 시작]을 누르세요', 'warn');
-    }
-
-    async function switchCameraDevice() {
-      currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
-      if (localStream) {
-        await startCamera();
-      } else {
-        const facingLabel = currentFacing === 'user' ? '전면' : '후면';
-        document.getElementById('btnCamFacing').textContent = `🔄 카메라: ${facingLabel}`;
-      }
-    }
-
-    function restartCameraStream() {
-      if (!localStream) return;
-      startCamera();
-    }
-
-    function copyShareLink() {
-      const id = document.getElementById('myCamId').value;
-      if (!id || id.includes('중')) return alert('아직 ID 발급 중입니다.');
-      const url = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
-      navigator.clipboard.writeText(url).then(() => alert('뷰어 접속 링크 복사 완료!\n' + url));
-    }
-
-    function toggleOled(show) {
-      document.getElementById('oledOverlay').classList.toggle('hidden', !show);
-      const localVideo = document.getElementById('localVideo');
-      // iOS Safari에서는 video 태그를 pause하면 VideoFrame 캡처도 멈추므로,
-      // MediaStreamTrackProcessor가 있을 때만 로컬 프리뷰 GPU 렌더링을 일시정지해 발열 절감
-      if (typeof MediaStreamTrackProcessor !== 'undefined' && localStream) {
-        if (show) localVideo.pause();
-        else localVideo.play().catch(() => {});
-      }
-    }
-
-    function applyViewerTransform() {
-      const canvasMain = document.getElementById('remoteCanvas');
-      const videoEl = document.getElementById('remoteVideo');
-      const canvasEl = document.getElementById('overlayCanvas');
-      const wrapEl = document.getElementById('viewVideoWrap');
-
-      wrapEl.classList.toggle('zoomed', viewZoomMode);
-      const btnZoom = document.getElementById('btnZoom');
-      btnZoom.classList.toggle('btn-active', viewZoomMode);
-      btnZoom.textContent = viewZoomMode ? '🔍 1:1 원배율 ON' : '🔍 1:1 원배율 OFF';
-
-      if (viewZoomMode) {
-        const t = viewRotation ? `rotate(${viewRotation}deg)` : 'none';
-        canvasMain.style.transform = t;
-        videoEl.style.transform = t;
-        canvasEl.style.transform = t;
-        canvasMain.style.objectFit = 'none';
-        videoEl.style.objectFit = 'none';
-        wrapEl.classList.remove('tall');
-        return;
-      }
-
-      const isQuarterTurn = viewRotation === 90 || viewRotation === 270;
-      const scale = isQuarterTurn ? 1.55 : 1;
-      const transformStr = `rotate(${viewRotation}deg) scale(${scale})`;
-
-      canvasMain.style.transform = transformStr;
-      videoEl.style.transform = transformStr;
-      canvasEl.style.transform = transformStr;
-      canvasMain.style.objectFit = viewCoverMode ? 'cover' : 'contain';
-      videoEl.style.objectFit = viewCoverMode ? 'cover' : 'contain';
-      wrapEl.classList.toggle('tall', viewCoverMode);
-
-      document.getElementById('btnRotate').textContent = `🔄 화면 회전 (${viewRotation}°)`;
-      document.getElementById('btnFit').textContent = viewCoverMode ? '⛶ 화면 맞춤 (꽉참)' : '⛶ 화면 맞춤 (전체)';
-    }
-
-    function toggleViewerZoom() {
-      viewZoomMode = !viewZoomMode;
-      applyViewerTransform();
-    }
-
-    function rotateViewerVideo() {
-      viewRotation = (viewRotation + 90) % 360;
-      applyViewerTransform();
-    }
-
-    function toggleViewerFit() {
-      viewCoverMode = !viewCoverMode;
-      applyViewerTransform();
-    }
-
-    function stopOverlayRenderLoop() {
-      if (renderLoopId !== null) {
-        cancelAnimationFrame(renderLoopId);
-        renderLoopId = null;
-      }
-    }
-
-    function disconnectViewer() {
-      clearInterval(statsTimer);
-      clearInterval(viewHudTimer);
-      stopOverlayRenderLoop();
-      resetWebCodecsDecoder();
-      if (currentCall) {
-        try { currentCall.close(); } catch (e) {}
-        currentCall = null;
-      }
-      if (streamConn) {
-        try { streamConn.close(); } catch (e) {}
-        streamConn = null;
-      }
-      if (dataConn) {
-        try { dataConn.close(); } catch (e) {}
-        dataConn = null;
-      }
-      const videoEl = document.getElementById('remoteVideo');
-      videoEl.pause();
-      videoEl.srcObject = null;
-      const canvas = document.getElementById('remoteCanvas');
-      canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
-      canvas.width = 0;
-      canvas.height = 0;
-
-      document.getElementById('btnDisconnectView').disabled = true;
-      document.getElementById('viewHud').textContent = '연결 종료됨';
-      document.getElementById('netInfo').textContent = '경로: 종료됨';
-      setStatus('카메라 연결을 종료했습니다.', 'warn');
-    }
-
-    function unmuteRemoteAudio() {
-      const audioEl = document.getElementById('remoteAudio');
-      const videoEl = document.getElementById('remoteVideo');
-      audioEl.muted = false;
-      audioEl.play().catch(() => {});
-      videoEl.muted = false;
-      videoEl.play().catch(() => {});
-    }
-
-    function createSilentAudioStream() {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AudioCtx();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      const oscillator = ctx.createOscillator();
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      const dst = ctx.createMediaStreamDestination();
-      oscillator.connect(gain);
-      gain.connect(dst);
-      oscillator.start();
-      return dst.stream;
-    }
-
-    function createDummyViewerStream(audioStream) {
-      const canvas = document.createElement('canvas');
-      canvas.width = 16;
-      canvas.height = 16;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, 16, 16);
-      const dummyVideoStream = canvas.captureStream(1);
-      const combined = new MediaStream();
-      dummyVideoStream.getVideoTracks().forEach(t => combined.addTrack(t));
-      audioStream.getAudioTracks().forEach(t => combined.addTrack(t));
-      return combined;
-    }
-
-    async function connectToCamera() {
-      const targetId = document.getElementById('targetCamId').value.trim();
-      if (!targetId) return alert('접속할 카메라 ID를 입력하세요.');
-      if (!peer || !peer.open) return alert('서버 연결 중입니다. 상태바가 초록불이 된 뒤 눌러주세요.');
-
-      if (currentCall) {
-        try { currentCall.close(); } catch (e) {}
-      }
-      if (streamConn) {
-        try { streamConn.close(); } catch (e) {}
-      }
-      if (dataConn) {
-        try { dataConn.close(); } catch (e) {}
-      }
-      stopOverlayRenderLoop();
-      resetWebCodecsDecoder();
-      recvBytesWindow = 0;
-      recvFramesWindow = 0;
-      useLegacyFallback = false;
-
-      document.getElementById('remoteCanvas').classList.remove('hidden');
-      document.getElementById('remoteVideo').classList.add('hidden');
-      document.getElementById('btnDisconnectView').disabled = false;
-
-      setStatus('카메라(' + targetId + ') 연결 시도 중...', 'warn');
-      document.getElementById('viewHud').textContent = '저지연 고속 채널 핸드셰이크 중...';
-
-      let controlOpened = false;
-      let streamOpened = false;
-      const trySendStreamReady = () => {
-        if (controlOpened && streamOpened && dataConn && dataConn.open) {
-          dataConn.send({ cmd: 'stream_ready' });
-        }
-      };
-
-      // 1. 제어 및 코덱 협상용 신뢰성 채널
-      dataConn = peer.connect(targetId, { label: 'control', reliable: true });
-      dataConn.on('open', () => {
-        controlOpened = true;
-        if (dataConn.peerConnection) monitorIceState(dataConn.peerConnection);
-        trySendStreamReady();
-      });
-
-      dataConn.on('data', (data) => {
-        if (data instanceof ArrayBuffer) {
-          handleIncomingBinaryPacket(data);
-          return;
-        }
-        if (data && typeof data === 'object' && data.cmd === 'codec_info') {
-          const prevCodec = window._remoteCodec;
-          window._remoteCodec = data.codec || 'avc1.64001f';
-          if (!data.webcodecs) {
-            useLegacyFallback = true;
-            clearInterval(viewHudTimer);
-            document.getElementById('remoteCanvas').classList.add('hidden');
-            document.getElementById('remoteVideo').classList.remove('hidden');
-          } else if (prevCodec !== window._remoteCodec || !decoderConfigured) {
-            resetWebCodecsDecoder();
-            dataConn.send({ cmd: 'request_keyframe' });
-          }
-        }
-      });
-
-      // 2. 비디오 바이너리 전용 비신뢰·무순서(UDP급 저지연) 스트리밍 채널
-      streamConn = peer.connect(targetId, { label: 'video_stream', reliable: false, serialization: 'raw' });
-      streamConn.on('open', () => {
-        streamOpened = true;
-        if (streamConn.peerConnection) monitorIceState(streamConn.peerConnection);
-        trySendStreamReady();
-        startViewHudMonitor();
-      });
-      streamConn.on('data', (data) => {
-        if (data instanceof ArrayBuffer) {
-          handleIncomingBinaryPacket(data);
-        }
-      });
-
-      // 3. 양방향 음성(PTT) 및 폴백 비디오용 미디어 콜
-      let audioOnlyStream;
-      try {
-        audioOnlyStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        audioOnlyStream.getAudioTracks().forEach(t => t.enabled = false);
-      } catch (e) {
-        audioOnlyStream = createSilentAudioStream();
-      }
-
-      const outgoingStream = createDummyViewerStream(audioOnlyStream);
-      const call = peer.call(targetId, outgoingStream);
-      if (!call) return setStatus('연결 호출 실패', 'err');
-      currentCall = call;
-      monitorIceState(call.peerConnection);
-
-      call.on('stream', (remoteStream) => {
-        const audioEl = document.getElementById('remoteAudio');
-        audioEl.srcObject = remoteStream;
-        audioEl.play().catch(() => {});
-
-        if (remoteStream.getVideoTracks().length > 0) {
-          useLegacyFallback = true;
-          clearInterval(viewHudTimer);
-          document.getElementById('remoteCanvas').classList.add('hidden');
-          const videoEl = document.getElementById('remoteVideo');
-          videoEl.classList.remove('hidden');
-          videoEl.srcObject = remoteStream;
-          videoEl.play().catch(() => {});
-          startLegacyStatsMonitor(videoEl);
-        }
-      });
-
-      call.on('close', () => {
-        document.getElementById('btnDisconnectView').disabled = true;
-        setStatus('연결이 종료되었습니다.', 'err');
-      });
-      call.on('error', (err) => setStatus('스트림 오류: ' + err.message, 'err'));
-    }
-
-    function startLegacyStatsMonitor(videoEl) {
-      clearInterval(statsTimer);
-      window._lastBytes = 0;
-      window._lastFrames = 0;
-      window._lastStatsTime = 0;
-      statsTimer = setInterval(() => {
-        if (!useLegacyFallback) return clearInterval(statsTimer);
-        const hud = document.getElementById('viewHud');
-        if (videoEl.videoWidth > 0 && currentCall && currentCall.peerConnection) {
-          currentCall.peerConnection.getStats(null).then(stats => {
-            stats.forEach(report => {
-              if (report.type === 'inbound-rtp' && report.kind === 'video' && report.bytesReceived) {
-                const now = report.timestamp;
-                const frames = report.framesDecoded || 0;
-                if (window._lastBytes && window._lastStatsTime && now > window._lastStatsTime) {
-                  const dt = (now - window._lastStatsTime) / 1000;
-                  const mbps = (((report.bytesReceived - window._lastBytes) * 8) / dt / 1000000).toFixed(2);
-                  const fps = window._lastFrames ? Math.round((frames - window._lastFrames) / dt) : '-';
-                  hud.textContent = `LIVE ${videoEl.videoWidth}x${videoEl.videoHeight} | ${fps}fps | ${mbps} Mbps (WebRTC)`;
-                  hud.style.color = '#10b981';
-                }
-                window._lastBytes = report.bytesReceived;
-                window._lastFrames = frames;
-                window._lastStatsTime = now;
-              }
-            });
-          }).catch(() => {});
-        }
-      }, 1000);
-    }
-
-    function sendCommand(cmd) {
-      if (dataConn && dataConn.open) dataConn.send({ cmd });
-      else if (cmd !== 'request_keyframe') alert('카메라와 먼저 연결하세요.');
-    }
-
-    function startTalk() {
-      if (!currentCall || !currentCall.localStream) return;
-      currentCall.localStream.getAudioTracks().forEach(t => t.enabled = true);
-      document.getElementById('btnPtt').classList.add('btn-active');
-      document.getElementById('btnPtt').textContent = '🔊 말하는 중...';
-    }
-
-    function stopTalk() {
-      if (!currentCall || !currentCall.localStream) return;
-      currentCall.localStream.getAudioTracks().forEach(t => t.enabled = false);
-      document.getElementById('btnPtt').classList.remove('btn-active');
-      document.getElementById('btnPtt').textContent = '🎙️ 눌러서 말하기';
-    }
-
-    function loadScript(src) {
-      return new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = src;
-        s.onload = resolve;
-        s.onerror = reject;
-        document.head.appendChild(s);
-      });
-    }
-
-    async function toggleAI() {
-      aiEnabled = !aiEnabled;
-      const btn = document.getElementById('btnAi');
-      btn.classList.toggle('btn-active', aiEnabled);
-
-      if (aiEnabled) {
-        btn.textContent = '🤖 AI 모델 받는 중...';
-        try {
-          if (typeof tf === 'undefined') await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js');
-          if (typeof cocoSsd === 'undefined') await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
-          if (!cocoModel) cocoModel = await cocoSsd.load();
-          btn.textContent = '🤖 AI 감지 ON';
-        } catch (e) {
-          aiEnabled = false;
-          btn.classList.remove('btn-active');
-          btn.textContent = '🤖 AI 로드 실패';
-        }
-      } else {
-        btn.textContent = '🤖 AI 감지 OFF';
-      }
-    }
-
-    function toggleNightVision() {
-      nightEnabled = !nightEnabled;
-      const btn = document.getElementById('btnNight');
-      btn.classList.toggle('btn-active', nightEnabled);
-      btn.textContent = nightEnabled ? '🌃 야간보정 ON' : '🌃 야간보정 OFF';
-      const filterStr = nightEnabled ? 'brightness(2.1) contrast(1.35) saturate(0.6)' : 'none';
-      document.getElementById('remoteCanvas').style.filter = filterStr;
-      document.getElementById('remoteVideo').style.filter = filterStr;
-    }
-
-    let lastAiTime = 0;
-    function ensureOverlayRenderLoop() {
-      if (renderLoopId !== null) return;
-      const sourceEl = () => useLegacyFallback ? document.getElementById('remoteVideo') : document.getElementById('remoteCanvas');
-      const canvas = document.getElementById('overlayCanvas');
-      const ctx = canvas.getContext('2d');
-
-      async function frame(now) {
-        const src = sourceEl();
-        const w = useLegacyFallback ? src.videoWidth : src.width;
-        const h = useLegacyFallback ? src.videoHeight : src.height;
-        if (w > 0 && h > 0) {
-          if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
-          }
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-          if (aiEnabled && cocoModel && now - lastAiTime > 450) {
-            lastAiTime = now;
-            const predictions = await cocoModel.detect(src);
-            predictions.forEach(p => {
-              if (p.score > 0.55) {
-                ctx.strokeStyle = '#10b981';
-                ctx.lineWidth = 3;
-                ctx.strokeRect(...p.bbox);
-                ctx.fillStyle = '#10b981';
-                ctx.font = 'bold 16px sans-serif';
-                ctx.fillText(`${p.class} ${Math.round(p.score * 100)}%`, p.bbox[0], Math.max(18, p.bbox[1] - 6));
-
-                if ((p.class === 'cat' || p.class === 'person') && !recMode && !autoRecCooldown) {
-                  triggerAutoClip(p.class);
-                }
-              }
-            });
-          }
-        }
-        renderLoopId = requestAnimationFrame(frame);
-      }
-      renderLoopId = requestAnimationFrame(frame);
-    }
-
-    function updateRecButtonUI() {
-      const btn = document.getElementById('btnRec');
-      if (recMode === 'manual') {
-        btn.classList.add('btn-active');
-        btn.textContent = '⏹️ 녹화 중지';
-      } else if (recMode === 'auto') {
-        btn.classList.add('btn-active');
-        btn.textContent = '🤖 자동 녹화중';
-      } else {
-        btn.classList.remove('btn-active');
-        btn.textContent = '⏺️ 수동 녹화';
-      }
-    }
-
-    function stopRecording() {
-      clearTimeout(autoRecTimeout);
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-        mediaRecorder.stop();
-      }
-      recMode = null;
-      updateRecButtonUI();
-    }
-
-    function toggleRecord() {
-      if (recMode) {
-        stopRecording();
-      } else {
-        startRecording('수동 녹화', 'manual');
-      }
-    }
-
-    function triggerAutoClip(label) {
-      autoRecCooldown = true;
-      startRecording(`AI 감지 (${label})`, 'auto');
-      autoRecTimeout = setTimeout(() => {
-        if (recMode === 'auto') stopRecording();
-      }, 10000);
-      setTimeout(() => autoRecCooldown = false, 25000);
-    }
-
-    function getSupportedMimeType() {
-      const candidates = [
-        'video/webm;codecs=vp8,opus',
-        'video/webm;codecs=vp8',
-        'video/webm',
-        'video/mp4'
-      ];
-      return candidates.find(type => MediaRecorder.isTypeSupported(type)) || '';
-    }
-
-    function startRecording(label, mode) {
-      let stream = null;
-      if (useLegacyFallback) {
-        stream = document.getElementById('remoteVideo').srcObject;
-      } else {
-        const canvas = document.getElementById('remoteCanvas');
-        if (canvas.width > 0) stream = canvas.captureStream(24);
-      }
-      if (!stream) return alert('수신 중인 영상이 없습니다.');
-
-      recordedChunks = [];
-      const mimeType = getSupportedMimeType();
-      try {
-        mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      } catch (e) {
-        return alert('이 브라우저는 녹화를 지원하지 않습니다: ' + e.message);
-      }
-      mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
-      mediaRecorder.onstop = () => {
-        if (recordedChunks.length > 0) {
-          saveClipToDB(new Blob(recordedChunks, { type: mimeType || 'video/webm' }), label);
-        }
-      };
-      mediaRecorder.start(500);
-      recMode = mode;
-      updateRecButtonUI();
-    }
-
-    function takeSnapshot() {
-      const src = useLegacyFallback ? document.getElementById('remoteVideo') : document.getElementById('remoteCanvas');
-      const w = useLegacyFallback ? src.videoWidth : src.width;
-      const h = useLegacyFallback ? src.videoHeight : src.height;
-      if (!w || !h) return;
-      const c = document.createElement('canvas');
-      c.width = w;
-      c.height = h;
-      c.getContext('2d').drawImage(src, 0, 0);
-      const a = document.createElement('a');
-      a.href = c.toDataURL('image/jpeg', 0.92);
-      a.download = `homecam_${Date.now()}.jpg`;
-      a.click();
-    }
-
-    let db;
-    const req = indexedDB.open('HomeCamClipsDB', 1);
-    req.onupgradeneeded = e => e.target.result.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
-    req.onsuccess = e => { db = e.target.result; renderClipList(); };
-
-    function saveClipToDB(blob, label) {
-      const tx = db.transaction('clips', 'readwrite');
-      tx.objectStore('clips').add({ blob, label, time: new Date().toLocaleString() });
-      tx.oncomplete = () => renderClipList();
-    }
-
-    function renderClipList() {
-      if (!db) return;
-      const tx = db.transaction('clips', 'readonly');
-      tx.objectStore('clips').getAll().onsuccess = e => {
-        const items = e.target.result.reverse();
-        document.getElementById('clipCount').textContent = items.length;
-        const listEl = document.getElementById('clipList');
-        listEl.innerHTML = items.length ? '' : '<p style="color:var(--muted); font-size:0.85rem;">저장된 녹화 영상이 없습니다.</p>';
-        items.forEach(item => {
-          const div = document.createElement('div');
-          div.className = 'clip-item';
-          div.innerHTML = `<span><b>${item.label}</b><br><small style="color:var(--muted)">${item.time}</small></span>`;
-          const playBtn = document.createElement('button');
-          playBtn.className = 'btn-primary';
-          playBtn.style.padding = '5px 10px';
-          playBtn.textContent = '재생';
-          playBtn.onclick = () => {
-            const p = document.getElementById('playbackPlayer');
-            p.src = URL.createObjectURL(item.blob);
-            p.classList.remove('hidden');
-            p.play();
-          };
-          div.appendChild(playBtn);
-          listEl.appendChild(div);
-        });
-      };
-    }
-
-    function clearClips() {
-      const tx = db.transaction('clips', 'readwrite');
-      tx.objectStore('clips').clear();
-      tx.oncomplete = () => {
-        document.getElementById('playbackPlayer').classList.add('hidden');
-        renderClipList();
-      };
-    }
-
-    loadTurnInputs();
-    if (paramCamId) {
-      document.getElementById('targetCamId').value = paramCamId;
-      switchMode('view');
-    } else {
-      initPeer(false);
-    }
   </script>
 </body>
 </html>
