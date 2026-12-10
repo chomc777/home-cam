@@ -70,7 +70,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.4 AUTH-PRO</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.5 DECODER-FIX</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -282,6 +282,7 @@
     let forceNextKeyFrame = true;
     let activeEncoderCodec = '';
     let activeEncoderConfig = null;
+    let lastEncoderDescription = null;
     let currentAbrBitrate = 2500000;
     let congestionStreak = 0;
     let lastAbrAdjustTime = 0;
@@ -590,7 +591,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 암호화 인증 완료 (${pathType} · v5.4)`, 'ok');
+          setStatus(`실시간 암호화 인증 완료 (${pathType} · v5.5)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -630,6 +631,7 @@
       encodeLoopActive = false;
       activeEncoderCodec = '';
       activeEncoderConfig = null;
+      lastEncoderDescription = null;
       lastIdleModeState = null;
       if (frameReader) {
         try { frameReader.cancel(); } catch (e) {}
@@ -690,7 +692,10 @@
 
       let descBytes = null;
       if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
-        descBytes = new Uint8Array(metadata.decoderConfig.description);
+        lastEncoderDescription = new Uint8Array(metadata.decoderConfig.description).slice();
+        descBytes = lastEncoderDescription;
+      } else if (chunk.type === 'key' && lastEncoderDescription) {
+        descBytes = lastEncoderDescription;
       }
 
       let fullPayload;
