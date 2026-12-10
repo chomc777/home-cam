@@ -71,7 +71,7 @@
   </div>
 
   <header>
-    <h1>📹 HomeCam P2P <span class="badge">v5.6 iOS-24H</span></h1>
+    <h1>📹 HomeCam P2P <span class="badge">v5.7 iOS-FIX</span></h1>
     <div style="display:flex; gap:6px;">
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('turnSettingsSection')">🔑 개인키(선택)</button>
       <button class="btn-secondary" style="padding:6px 10px; font-size:0.8rem;" onclick="toggleSection('playbackSection')">🎞️ (<span id="clipCount">0</span>)</button>
@@ -660,7 +660,7 @@
           } catch (e) {}
 
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
-          setStatus(`실시간 연결 완료 (${pathType} · v5.6 iOS-24H)`, 'ok');
+          setStatus(`실시간 연결 완료 (${pathType} · v5.7 iOS-FIX)`, 'ok');
         } else {
           document.getElementById('netInfo').textContent = `${pathType}: ${s}`;
           if (s === 'failed' || s === 'disconnected') {
@@ -762,30 +762,22 @@
       }
     }
 
-    async function selectSupportedEncoderConfig(width, height, bitrate, framerate) {
+    async function selectSupportedEncoderConfig(width, height, bitrate, framerate, isIosSafari = false) {
       const isFhdOrHigher = (width * height) > (1280 * 720);
       // latencyMode: 'realtime'으로 B-프레임 지연을 끄면서, High/Main(CABAC+8x8) 우선으로 동일 비트레이트 화질 극대화
-      const candidates = isFhdOrHigher
-        ? [
-            'avc1.640028', // H.264 High Profile L4.0 (1080p 최적 화질)
-            'avc1.4d4028', // H.264 Main Profile L4.0
-            'avc1.42E028', // H.264 Baseline L4.0
-            'avc1.64001f',
-            'vp8'
-          ]
-        : [
-            'avc1.64001f', // H.264 High Profile L3.1 (720p 최적 화질)
-            'avc1.4d401f', // H.264 Main Profile L3.1
-            'avc1.640028', // H.264 High Profile L4.0
-            'avc1.42E01F', // H.264 Baseline L3.1 (폴백)
-            'vp8'
-          ];
+      const candidates = isIosSafari
+        ? (isFhdOrHigher
+            ? ['avc1.42E028', 'avc1.4d4028', 'avc1.640028', 'avc1.42E01F']
+            : ['avc1.42E01F', 'avc1.4d401f', 'avc1.64001f', 'avc1.42001f'])
+        : (isFhdOrHigher
+            ? ['avc1.640028', 'avc1.4d4028', 'avc1.42E028', 'avc1.64001f', 'vp8']
+            : ['avc1.64001f', 'avc1.4d401f', 'avc1.640028', 'avc1.42E01F', 'vp8']);
 
-      // iOS Safari(VideoToolbox)와 Chrome 모두 표준 AVCC(decoderConfig.description 자동 포함)가 가장 안정적
+      const bitrateModes = isIosSafari ? [undefined] : ['variable', undefined];
       for (const codec of candidates) {
         const avcOptions = codec.startsWith('avc1') ? [undefined, { format: 'annexb' }] : [undefined];
         for (const avcOpt of avcOptions) {
-          for (const bitrateMode of ['variable', undefined]) {
+          for (const bitrateMode of bitrateModes) {
             const cfg = {
               codec,
               width,
@@ -878,21 +870,25 @@
         return false;
       }
 
+      const hasTrackProcessor = typeof MediaStreamTrackProcessor !== 'undefined';
+      const localVideoEl = document.getElementById('localVideo');
       const settings = videoTrack.getSettings();
-      const width = settings.width || 1280;
-      const height = settings.height || 720;
+      // iOS Safari에서는 track.getSettings()와 실제 videoWidth/Height(회전 포함)가 다를 수 있어 실제 비디오 크기 우선 사용
+      const rawW = (!hasTrackProcessor && localVideoEl && localVideoEl.videoWidth > 0) ? localVideoEl.videoWidth : (settings.width || 1280);
+      const rawH = (!hasTrackProcessor && localVideoEl && localVideoEl.videoHeight > 0) ? localVideoEl.videoHeight : (settings.height || 720);
+      const width = rawW - (rawW % 2);
+      const height = rawH - (rawH % 2);
       const baseTargetBitrate = Number(document.getElementById('bitrateSelect')?.value || 2500000);
       const targetFps = Number(document.getElementById('fpsSelect')?.value || 24);
       currentAbrBitrate = baseTargetBitrate;
       congestionStreak = 0;
       lastAbrAdjustTime = performance.now();
 
-      const encConfig = await selectSupportedEncoderConfig(width, height, baseTargetBitrate, targetFps);
+      const encConfig = await selectSupportedEncoderConfig(width, height, baseTargetBitrate, targetFps, !hasTrackProcessor);
       if (!encConfig) return false;
 
       activeEncoderConfig = encConfig;
       activeEncoderCodec = encConfig.codec;
-      const hasTrackProcessor = typeof MediaStreamTrackProcessor !== 'undefined';
       encoderLabel = (encConfig.codec.startsWith('avc1') ? 'H264' : encConfig.codec.toUpperCase()) + (hasTrackProcessor ? '' : '-iOS');
       let frameSeq = 0;
       forceNextKeyFrame = true;
@@ -964,7 +960,9 @@
 
         try {
           videoEncoder.encode(frame, { keyFrame: isKey });
-        } catch (e) {}
+        } catch (e) {
+          console.error('encode() 예외:', e);
+        }
         frame.close();
 
         const now = performance.now();
@@ -1036,9 +1034,22 @@
 
           if (localVideo.readyState >= 2 && localVideo.videoWidth > 0) {
             try {
-              const vf = new VideoFrame(localVideo, { timestamp: Math.round(performance.now() * 1000) });
+              // iOS 16 Safari WebKit의 VideoFrame(HTMLVideoElement) 0fps 멈춤 버그를 우회하기 위해 오프스크린 캔버스 브리지 사용
+              if (!window._iosCaptureCanvas) {
+                window._iosCaptureCanvas = document.createElement('canvas');
+                window._iosCaptureCtx = window._iosCaptureCanvas.getContext('2d', { alpha: false, desynchronized: true });
+              }
+              const capCanvas = window._iosCaptureCanvas;
+              if (capCanvas.width !== width || capCanvas.height !== height) {
+                capCanvas.width = width;
+                capCanvas.height = height;
+              }
+              window._iosCaptureCtx.drawImage(localVideo, 0, 0, width, height);
+              const vf = new VideoFrame(capCanvas, { timestamp: Math.round(performance.now() * 1000) });
               processSingleVideoFrame(vf);
-            } catch (e) {}
+            } catch (e) {
+              console.error('iOS captureTick 오류:', e);
+            }
           }
 
           const now = performance.now();
